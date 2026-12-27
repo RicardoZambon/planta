@@ -10,7 +10,7 @@ import { snapAlong, snapFurniture, snapPoint, snapRoomCorner, type Snap } from '
 import { parseLength, parseSize } from '../core/units'
 import { faceSpans, frameOf, fromWall, resolveSpot, spanAt, toWall, wallOutline } from '../core/walls'
 import { roomAt } from '../core/rooms'
-import { areaText, cancelPreview, clashes, cm, commit, edit, faces, finishRoute, floor, floorsSorted, name, photoUrl, preview, removeSelected, say, select, selected, setTool, tr, ui, wallFrom } from './app'
+import { areaText, cancelPreview, clashes, cm, commit, edit, faces, finishRoute, floor, floorsSorted, name, photoUrl, preview, removeSelected, say, sayMoved, select, selected, setTool, tr, ui, wallFrom } from './app'
 import { FILLS, ROOM_FILLS, planSymbol } from './symbols'
 import NumField from './NumField.vue'
 import Sign from './Sign.vue'
@@ -221,7 +221,7 @@ function useTyped() {
 }
 
 // --- Dragging ---
-type Drag = { type: 'wall' | 'node' | 'furniture' | 'rotate' | 'opening' | 'point' | 'vertex' | 'image'; id: string; from: Vec; grab: Vec; index: number; base: string; moved: boolean }
+type Drag = { type: 'wall' | 'node' | 'furniture' | 'rotate' | 'opening' | 'point' | 'vertex' | 'image'; id: string; from: Vec; grab: Vec; index: number; records?: number; base: string; moved: boolean }
 let drag: Drag | null = null
 let pan: { x: number; y: number } | null = null
 let press: { x: number; y: number; moved: boolean; hit: { type: string; id: string; index: number } | null } | null = null
@@ -294,8 +294,8 @@ function dragTo(d: Drag, p: Vec) {
     const by = sub(p, d.grab)
     if (d.type === 'wall') {
       const w = f.walls.find(x => x.id === d.id)!, n = frameOf(w).n, g = grid.value
-      moveWall(f, w, mul(n, Math.round(dot(by, n) / g) * g))
-    } else if (d.type === 'node') moveNode(f, d.from, snapPoint(f, p, reach.value, grid.value, null, [d.from]).p)
+      d.records = moveWall(f, w, mul(n, Math.round(dot(by, n) / g) * g))
+    } else if (d.type === 'node') d.records = moveNode(f, d.from, snapPoint(f, p, reach.value, grid.value, null, [d.from]).p)
     else if (d.type === 'furniture') {
       const o = f.furniture.find(x => x.id === d.id)!
       const at = snapFurniture(faces.value, o, add(d.from, by), free.value ? -1e6 : 22, grid.value)
@@ -328,7 +328,7 @@ function up(e: PointerEvent) {
   fingers.delete(e.pointerId)
   if (pinch) { if (fingers.size < 2) pinch = null; press = null; return }
   busy.value = false
-  if (drag?.moved) { commit(); drag = null; press = null; return }
+  if (drag?.moved) { commit(); sayMoved(drag.records ?? 0); drag = null; press = null; return }
   const p = toPlan(e), clicked = press && !press.moved, hit = press?.hit ?? null
   if (ui.tool === 'room' && roomPress) {
     roomPress = false
@@ -432,9 +432,10 @@ const dimEdge = computed(() => {
 function changeDim(v: number) {
   const d = dimEdge.value
   if (!d || !dim.value) return
-  let ok = false
+  let ok: number | null = null
   edit(() => { ok = setEdgeLength(floor.value, d.f.edges, dim.value!.edge, v, dim.value!.start) })
-  if (!ok) say(tr('Não consigo mudar esta medida. Mova a parede.', 'This measure cannot change. Move the wall.'))
+  if (ok !== null) sayMoved(ok)
+  else say(tr('Não consigo mudar esta medida. Mova a parede.', 'This measure cannot change. Move the wall.'))
 }
 const routes = computed(() => floor.value.routes.filter(r => ui.layers[r.kind]).map(r => {
   const pts = r.points.map(p => resolveSpot(floor.value, p)).filter(p => p !== null)

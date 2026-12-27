@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { CareTarget } from '../core/types'
-import { dueList, today, type Due } from '../core/care'
+import { dueList, type Due } from '../core/care'
 import { furnitureKind, layerOf, pointStyle } from '../core/catalog'
-import { careFor, careOf, home, name, openCare, saveCalendar, tr, ui } from './app'
+import { careFor, careOf, home, nowDay, name, openCare, saveCalendar, tr, ui } from './app'
 import { dayText, dueText } from './dates'
 import CareRecord from './CareRecord.vue'
 import Icon from './Icon.vue'
 
-const now = today()
+const now = nowDay
 const record = computed(() => home.value.care.find(c => c.id === ui.careId) ?? null)
-const list = computed(() => dueList(home.value, now))
+const list = computed(() => dueList(home.value, now.value))
 const groups = computed(() => {
   const tasks = list.value.filter(d => d.task)
   return [

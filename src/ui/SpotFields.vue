@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { Spot } from '../core/types'
 import { inWall } from '../core/types'
-import { faceSpans, sToView, spanAt, viewToS } from '../core/walls'
+import { cornerSpans, sToView, spanAt, viewToS } from '../core/walls'
 import { edit, floor, tr, wallTitle } from './app'
 import NumField from './NumField.vue'
 
@@ -12,7 +12,7 @@ const wall = computed(() => { const a = props.at; return inWall(a) ? floor.value
 const ends = computed(() => {
   const a = props.at
   if (!wall.value || !inWall(a)) return null
-  const span = spanAt(faceSpans(floor.value, wall.value, a.side), a.s)
+  const span = spanAt(cornerSpans(floor.value, wall.value, a.side), a.s)
   if (!span) return null
   const v = [sToView(a.side, span.from), sToView(a.side, span.to)].sort((x, y) => x - y)
   return { left: v[0], right: v[1], x: sToView(a.side, a.s) }

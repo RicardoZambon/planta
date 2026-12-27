@@ -3,11 +3,11 @@ import { computed, ref } from 'vue'
 import type { Furniture, PointKind, RouteKind, Wall } from '../core/types'
 import { inWall, uid } from '../core/types'
 import { LAYERS, POINTS, furnitureKind, layerOf, pointStyle } from '../core/catalog'
-import { setEdgeLength, setThickness, splitWall } from '../core/edit'
+import { setEdgeLength, setFloorHeight, setThickness, splitWall } from '../core/edit'
 import type { FaceEdge } from '../core/rooms'
 import { dist, dist3 } from '../core/geometry'
-import { crossedOpenings, faceSpans, frameOf, resolveSpot, sToView, spanAt, viewToS } from '../core/walls'
-import { addPhoto, areaText, clashes, cm, commit, edit, faces, floor, floorsSorted, flyTo, goSpot, goWall, home, name, openParent, removeSelected, say, select, selected, setTool, tr, ui, wallTitle } from './app'
+import { crossedOpenings, cornerSpans, frameOf, resolveSpot, sToView, spanAt, viewToS } from '../core/walls'
+import { addPhoto, areaText, clashes, cm, commit, edit, faces, floor, floorsSorted, flyTo, goSpot, goWall, home, name, openParent, removeSelected, say, sayMoved, select, selected, setTool, tr, ui, wallTitle } from './app'
 import { FILLS, ROOM_FILLS } from './symbols'
 import CareLink from './CareLink.vue'
 import Icon from './Icon.vue'
@@ -50,12 +50,18 @@ const openingEnds = computed(() => {
   const s = sel.value
   if (s?.type !== 'opening') return null
   const w = floor.value.walls.find(x => x.id === s.item.wall)
-  const span = w && spanAt(faceSpans(floor.value, w, s.item.swing), s.item.s)
+  const span = w && spanAt(cornerSpans(floor.value, w, s.item.swing), s.item.s)
   if (!span) return null
   const v = [sToView(s.item.swing, span.from), sToView(s.item.swing, span.to)].sort((a, b) => a - b)
   return { left: v[0], right: v[1], x: sToView(s.item.swing, s.item.s) }
 })
-const putOpening = (x: number) => edit(() => { const s = sel.value; if (s?.type === 'opening') s.item.s = viewToS(s.item.swing, x) })
+function putOpening(x: number) {
+  const s = sel.value
+  if (s?.type !== 'opening') return
+  const at = viewToS(s.item.swing, x), w = floor.value.walls.find(v => v.id === s.item.wall)!
+  if (at < 0 || at > frameOf(w).length) { say(tr('Ali a planta tem outra parede, na mesma linha. Crie a porta ou janela nela.', 'The plan has another wall there, in the same line. Create the door or window in that one.')); return }
+  edit(() => { s.item.s = at })
+}
 // Route
 const routeLength = computed(() => {
   const s = sel.value
@@ -98,10 +104,16 @@ const im = computed(() => floor.value.image)
 function changeThickness(v: number) {
   const w = sel.value?.item as Wall
   const n = edit(() => setThickness(floor.value, w, v))
-  if (n) say(tr('Os registros das paredes vizinhas mantiveram a distância até o canto mais perto. Confira essas medidas.', 'Records in the walls next to it kept their distance to the nearest corner. Check those measures.'), true)
+  sayMoved(n)
+}
+function changeHeight(v: number) {
+  const n = edit(() => setFloorHeight(floor.value, v))
+  if (n) say(tr(`${n} canto(s) de canos e pontos no teto subiram ou desceram junto. Confira essas alturas.`, `${n} corner(s) of pipes and points in the ceiling went up or down with it. Check those heights.`), true)
 }
 function changeInside(edges: FaceEdge[], i: number, v: number) {
-  if (!edit(() => setEdgeLength(floor.value, edges, i, v))) say(tr('Não consigo mudar esta medida. Mova a parede.', 'This measure cannot change. Move the wall.'))
+  const n = edit(() => setEdgeLength(floor.value, edges, i, v))
+  if (n !== null) sayMoved(n)
+  else say(tr('Não consigo mudar esta medida. Mova a parede.', 'This measure cannot change. Move the wall.'))
 }
 </script>
 <template>
@@ -211,7 +223,7 @@ function changeInside(edges: FaceEdge[], i: number, v: number) {
       <template v-if="ui.sel?.type !== 'image'">
         <label><span>{{ tr('Nome do andar', 'Floor name') }}</span><input :value="floor.name" @change="e => edit(() => { floor.name = val(e) })" @keydown.stop /></label>
         <div class="two">
-          <NumField :label="tr('Altura até o teto', 'Ceiling height')" :value="floor.height" :min="100" :max="2000" @change="v => edit(() => { floor.height = v })" />
+          <NumField :label="tr('Altura até o teto', 'Ceiling height')" :value="floor.height" :min="100" :max="2000" @change="changeHeight" />
           <NumField :label="tr('Laje de cima', 'Slab above')" :value="floor.slab" :min="0" :max="200" @change="v => edit(() => { floor.slab = v })" />
         </div>
         <p v-if="faces.length">{{ tr('Área livre dos cômodos', 'Free area of the rooms') }}: <b class="num">{{ areaText(faces.reduce((n, f) => n + f.area, 0)) }}</b></p>

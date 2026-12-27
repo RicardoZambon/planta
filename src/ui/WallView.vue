@@ -7,7 +7,7 @@ import { MARGIN, checkDrill, wallElements, type WallElement } from '../core/dril
 import { joinCircuit, routeStep } from '../core/edit'
 import { footprint } from '../core/fit'
 import { snapAlong } from '../core/snap'
-import { faceSpans, frameOf, fromWall, openingsOf, resolveSpot, sToView, spanAt, toWall, viewToS, wallHeight, wallOutline } from '../core/walls'
+import { cornerSpans, faceSpans, frameOf, fromWall, openingsOf, resolveSpot, sToView, spanAt, toWall, viewToS, wallHeight, wallOutline } from '../core/walls'
 import { roomAt } from '../core/rooms'
 import { cancelPreview, cm, commit, edit, faces, finishRoute, floor, home, preview, removeSelected, select, setTool, tr, ui, wallFrom, wallTitle } from './app'
 import DrillPanel from './DrillPanel.vue'
@@ -22,6 +22,8 @@ const side = computed(() => ui.side)
 const top = computed(() => (wall.value ? wallHeight(floor.value, wall.value) : 260))
 const X = (s: number) => sToView(side.value, s)
 const spans = computed(() => (wall.value ? faceSpans(floor.value, wall.value, side.value) : []))
+/** The same stretches up to the real corners, for all measures. */
+const corners = computed(() => (wall.value ? cornerSpans(floor.value, wall.value, side.value) : []))
 const views = computed(() => spans.value.map(s => [X(s.from), X(s.to)].sort((a, b) => a - b) as [number, number]))
 const face = computed(() => { if (!wall.value) return [0, 100]; const o = wallOutline(floor.value, wall.value)[side.value]; return [X(o[0]), X(o[1])].sort((a, b) => a - b) })
 const elements = computed(() => (wall.value ? wallElements(home.value, floor.value, wall.value) : []))
@@ -88,9 +90,10 @@ function place(p: { x: number; z: number }, skip = ''): { s: number; z: number; 
   if (last && inWall(last) && last.wall === w.id) lines.push(last)
   const v = lines.find(a => Math.abs(X(a.s) - p.x) < reach), h = lines.find(a => Math.abs(a.z - p.z) < reach)
   guides.value = { v: v ? X(v.s) : null, h: h ? h.z : null }
-  const s = viewToS(side.value, p.x), span = spanAt(spans.value, s)
-  return { s: v ? v.s : span ? snapAlong(s, span.from, span.to, 1) : s, z: h ? h.z : Math.round(p.z), spot: null }
+  const s = viewToS(side.value, p.x), span = spanAt(corners.value, s)
+  return { s: v ? v.s : span ? onWall(snapAlong(s, span.from, span.to, 1)) : s, z: h ? h.z : Math.round(p.z), spot: null }
 }
+const onWall = (s: number) => { const e = [viewToS(side.value, face.value[0]), viewToS(side.value, face.value[1])]; return Math.min(Math.max(s, Math.min(...e)), Math.max(...e)) }
 const ghost = computed(() => (cursor.value && wall.value && (ui.tool === 'point' || ui.tool === 'route') ? place(cursor.value) : null))
 const lastHere = computed(() => {
   const r = floor.value.routes.find(x => x.id === ui.routeId), p = r?.points.at(-1)
@@ -128,8 +131,8 @@ function down(e: PointerEvent) {
   } else cursor.value = p
 }
 function aim(p: { x: number; z: number }) {
-  const s = viewToS(side.value, p.x), span = spanAt(spans.value, s)
-  ui.drill = { s: span ? snapAlong(s, span.from, span.to, 1) : s, z: Math.min(top.value, Math.max(0, Math.round(p.z))) }
+  const s = viewToS(side.value, p.x), span = spanAt(corners.value, s)
+  ui.drill = { s: span ? onWall(snapAlong(s, span.from, span.to, 1)) : s, z: Math.min(top.value, Math.max(0, Math.round(p.z))) }
   ui.sel = null
 }
 function move(e: PointerEvent) {
@@ -239,7 +242,7 @@ const hint = computed(() => ui.tool === 'point' ? tr('Toque onde fica o ponto', 
 const lastCorner = computed(() => {
   const p = floor.value.routes.find(r => r.id === ui.routeId)?.points.at(-1)
   if (ui.tool !== 'route' || !p || !inWall(p) || p.wall !== ui.wallId) return null
-  const span = spanAt(spans.value, p.s)
+  const span = spanAt(corners.value, p.s)
   return { p, left: span ? Math.min(X(span.from), X(span.to)) : 0 }
 })
 const putCorner = (s: number, z: number) => edit(() => { const c = lastCorner.value; if (c) { c.p.s = s; c.p.z = z } })
@@ -310,7 +313,7 @@ const change = () => { ui.wallId = ''; ui.drill = null; ui.sel = null; ui.sheet 
             <g v-if="ghost" pointer-events="none">
               <path v-if="guides.v !== null" :d="`M${guides.v} 0V${Y(top)}`" stroke="var(--brick)" :stroke-width="u" :stroke-dasharray="`${5 * u} ${4 * u}`" /><path v-if="guides.h !== null" :d="`M${face[0]} ${Y(guides.h)}H${face[1]}`" stroke="var(--brick)" :stroke-width="u" :stroke-dasharray="`${5 * u} ${4 * u}`" />
               <path v-if="lastHere && ui.tool === 'route'" :d="`M${lastHere.x} ${Y(lastHere.z)}L${X(ghost.s)} ${Y(ghost.z)}`" :stroke="layerOf(ui.routeKind).color" :stroke-width="2.5 * u" :stroke-dasharray="`${4 * u} ${4 * u}`" />
-              <template v-if="spanAt(spans, ghost.s)"><Tape :a="{ x: Math.min(X(spanAt(spans, ghost.s)!.from), X(spanAt(spans, ghost.s)!.to)), y: Y(ghost.z) }" :b="{ x: X(ghost.s), y: Y(ghost.z) }" :k="cam.k" :text="cm(X(ghost.s) - Math.min(X(spanAt(spans, ghost.s)!.from), X(spanAt(spans, ghost.s)!.to)))" thin /><Tape v-if="ghost.z > 2" :a="{ x: X(ghost.s), y: 0 }" :b="{ x: X(ghost.s), y: Y(ghost.z) }" :k="cam.k" :text="cm(ghost.z)" thin /></template>
+              <template v-if="spanAt(corners, ghost.s)"><Tape :a="{ x: Math.min(X(spanAt(corners, ghost.s)!.from), X(spanAt(corners, ghost.s)!.to)), y: Y(ghost.z) }" :b="{ x: X(ghost.s), y: Y(ghost.z) }" :k="cam.k" :text="cm(X(ghost.s) - Math.min(X(spanAt(corners, ghost.s)!.from), X(spanAt(corners, ghost.s)!.to)))" thin /><Tape v-if="ghost.z > 2" :a="{ x: X(ghost.s), y: 0 }" :b="{ x: X(ghost.s), y: Y(ghost.z) }" :k="cam.k" :text="cm(ghost.z)" thin /></template>
               <circle :cx="X(ghost.s)" :cy="Y(ghost.z)" :r="6 * u" fill="var(--tape)" stroke="var(--ink)" :stroke-width="1.5 * u" />
             </g>
             <text v-for="(v, i) in views" :key="'n' + i" :transform="`translate(${(v[0] + v[1]) / 2} ${Y(top) - 26 * u}) scale(${u})`" text-anchor="middle" class="room">{{ (v[1] - v[0]) * cam.k > 60 ? names[i] : '' }}</text>

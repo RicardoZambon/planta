@@ -1,7 +1,7 @@
 import type { Floor, Home, InWall, Opening, Parent, Route, Spot, Vec, Wall } from './types'
 import { inWall, uid } from './types'
 import { add, cross, dist, dot, len, mul, nearestOnSegment, sub, unit } from './geometry'
-import { JOIN, faceSpans, frameOf, fromWall, other, resolveSpot, toFree, toWall, type Frame } from './walls'
+import { JOIN, cornerSpans, frameOf, fromWall, other, resolveSpot, toFree, toWall, type Frame } from './walls'
 import { faceContains, findFaces, namedFaces, type FaceEdge } from './rooms'
 
 /** Everything on a floor that sits in a wall. */
@@ -60,15 +60,45 @@ export function changeWalls(floor: Floor, change: () => void): void {
   }
 }
 
-/** Moves a corner with all walls that end there. */
-export function moveNode(floor: Floor, from: Vec, to: Vec): void {
+/**
+ * Runs a change that gives walls another length. The person measured pipes and doors from a corner,
+ * so each one keeps its distance to the nearest corner. Returns how many moved with a corner because of that.
+ */
+function keepCorners(floor: Floor, change: () => void): number {
+  const held = floor.walls.flatMap(w => {
+    const items = hosted(floor, w.id)
+    if (!items.length) return []
+    const spans = { L: cornerSpans(floor, w, 'L'), R: cornerSpans(floor, w, 'R') }
+    return items.flatMap(h => {
+      const side = 'side' in h ? h.side : 'L', k = spans[side].findIndex(v => h.s >= v.from && h.s <= v.to)
+      if (k < 0) return []
+      const v = spans[side][k], first = h.s - v.from <= v.to - h.s
+      return [{ w, h, side, k, count: spans[side].length, first, d: first ? h.s - v.from : v.to - h.s }]
+    })
+  })
+  change()
+  const now = new Map<string, ReturnType<typeof cornerSpans>>()
+  let moved = 0
+  for (const { w, h, side, k, count, first, d } of held) {
+    const key = w.id + side, spans = now.get(key) ?? cornerSpans(floor, w, side)
+    now.set(key, spans)
+    if (spans.length !== count) continue
+    const s = first ? spans[k].from + d : spans[k].to - d
+    if (Math.abs(s - h.s) < 1e-6) continue
+    h.s = s; moved++
+  }
+  return moved
+}
+
+/** Moves a corner with all walls that end there. Returns how many records moved with their corner. */
+export function moveNode(floor: Floor, from: Vec, to: Vec): number {
   const at = { ...from }
   // A corner on top of the other end of its wall would leave a wall without a length.
   const here = (p: Vec) => dist(p, at) <= JOIN
-  if (floor.walls.some(w => here(w.a) !== here(w.b) && dist(here(w.a) ? w.b : w.a, to) < 5)) return
-  changeWalls(floor, () => {
+  if (floor.walls.some(w => here(w.a) !== here(w.b) && dist(here(w.a) ? w.b : w.a, to) < 5)) return 0
+  return keepCorners(floor, () => changeWalls(floor, () => {
     for (const w of floor.walls) for (const end of ['a', 'b'] as const) if (dist(w[end], at) <= JOIN) w[end] = { ...to }
-  })
+  }))
 }
 
 /** The wall and the walls that continue it in a straight line. */
@@ -84,31 +114,33 @@ function straightGroup(floor: Floor, wall: Wall): Wall[] {
   return group
 }
 
-/** Moves a wall sideways. The walls that end on it become longer or shorter. */
-export function moveWall(floor: Floor, wall: Wall, delta: Vec): void {
+/** Moves a wall sideways. The walls that end on it become longer or shorter. Returns how many records moved with their corner. */
+export function moveWall(floor: Floor, wall: Wall, delta: Vec): number {
   const n = frameOf(wall).n
   const d = mul(n, dot(delta, n))
-  if (len(d) < 1e-9) return
+  if (len(d) < 1e-9) return 0
   const ends = straightGroup(floor, wall).flatMap(w => [{ ...w.a }, { ...w.b }])
-  changeWalls(floor, () => {
+  return keepCorners(floor, () => changeWalls(floor, () => {
     for (const w of floor.walls) for (const end of ['a', 'b'] as const) {
       if (ends.some(p => dist(p, w[end]) <= JOIN)) w[end] = add(w[end], d)
     }
-  })
+  }))
 }
 
-/** Gives one side of a room an exact length. It moves the wall at the end (or at the start) of that side. */
-export function setEdgeLength(floor: Floor, edges: FaceEdge[], index: number, value: number, moveStart = false): boolean {
+/**
+ * Gives one side of a room an exact length. It moves the wall at the end (or at the start) of that side.
+ * Returns how many records moved with their corner, or null when this side cannot change.
+ */
+export function setEdgeLength(floor: Floor, edges: FaceEdge[], index: number, value: number, moveStart = false): number | null {
   const e = edges[index]
   const next = edges[(index + (moveStart ? edges.length - 1 : 1)) % edges.length]
   const wall = floor.walls.find(w => w.id === next.wall)
   const delta = value - dist(e.a, e.b)
-  if (!wall || next.wall === e.wall || value < 1) return false
+  if (!wall || next.wall === e.wall || value < 1) return null
   const dir = mul(unit(sub(e.b, e.a)), moveStart ? -1 : 1)
   const n = frameOf(wall).n
-  if (Math.abs(dot(dir, n)) < 0.1) return false
-  moveWall(floor, wall, mul(n, delta * dot(dir, n)))
-  return true
+  if (Math.abs(dot(dir, n)) < 0.1) return null
+  return moveWall(floor, wall, mul(n, delta * dot(dir, n)))
 }
 
 /**
@@ -117,23 +149,17 @@ export function setEdgeLength(floor: Floor, edges: FaceEdge[], index: number, va
  * Returns how many records and openings got a new position because of that.
  */
 export function setThickness(floor: Floor, wall: Wall, thickness: number): number {
-  const others = floor.walls.filter(w => w !== wall)
-  const spans = () => others.map(w => ({ L: faceSpans(floor, w, 'L'), R: faceSpans(floor, w, 'R') }))
-  const before = spans()
-  wall.thickness = thickness
-  const after = spans()
+  return keepCorners(floor, () => { wall.thickness = thickness })
+}
+
+/**
+ * Changes the height of a floor. Pipes in or on the ceiling go with it. Returns how many.
+ */
+export function setFloorHeight(floor: Floor, height: number): number {
+  const by = height - floor.height, old = floor.height
   let moved = 0
-  others.forEach((w, i) => {
-    for (const h of hosted(floor, w.id)) {
-      const side = 'side' in h ? h.side : 'L'
-      const old = before[i][side], now = after[i][side]
-      const k = old.findIndex(v => h.s >= v.from && h.s <= v.to)
-      if (k < 0 || old.length !== now.length) continue
-      const by = h.s - old[k].from <= old[k].to - h.s ? now[k].from - old[k].from : now[k].to - old[k].to
-      if (Math.abs(by) < 1e-6) continue
-      h.s += by; moved++
-    }
-  })
+  if (by) for (const p of [...floor.points.map(x => x.at), ...floor.routes.flatMap(r => r.points)]) if (p.z >= old - 0.5) { p.z += by; moved++ }
+  floor.height = height
   return moved
 }
 

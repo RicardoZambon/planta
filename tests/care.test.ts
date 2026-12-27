@@ -37,10 +37,10 @@ describe('tasks', () => {
 })
 
 describe('calendar', () => {
-  const file = (c: Care, now = '2026-01-10') => calendarFile({ name: 'Casa; minha', care: [c] }, now, words, new Date('2026-01-10T12:00:00Z'))
+  const file = (c: Care, now = '2026-01-10', hour = 8) => calendarFile({ name: 'Casa; minha', care: [c] }, now, words, new Date(2026, 0, 10, hour))
   it('writes whole days, a repeat and an alarm', () => {
     const s = file(care({ tasks: [task({ first: '2026-01-15' })] }))
-    for (const line of ['UID:t@planta', 'DTSTART;VALUE=DATE:20260115', 'DTEND;VALUE=DATE:20260116', 'RRULE:FREQ=MONTHLY;INTERVAL=6', 'TRIGGER:PT9H', 'SUMMARY:Filtro: Geladeira', 'X-WR-CALNAME:Casa\\; minha', 'DTSTAMP:20260110T120000Z']) expect(s.split('\r\n')).toContain(line)
+    for (const line of ['UID:t@planta', 'DTSTART;VALUE=DATE:20260115', 'DTEND;VALUE=DATE:20260116', 'RRULE:FREQ=MONTHLY;INTERVAL=6', 'TRIGGER:PT9H', 'SUMMARY:Filtro: Geladeira', 'X-WR-CALNAME:Casa\\; minha', `DTSTAMP:${new Date(2026, 0, 10, 8).toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`]) expect(s.split('\r\n')).toContain(line)
   })
   it('does not skip short months', () => {
     expect(file(care({ tasks: [task({ every: 1 })] }))).toContain('RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=28,29,30,31;BYSETPOS=-1')
@@ -48,6 +48,13 @@ describe('calendar', () => {
   })
   it('puts a late task on today, so that the alarm rings', () => {
     const s = file(care({ tasks: [task({ first: '2025-12-01' })] })); expect(s).toContain('DTSTART;VALUE=DATE:20260110'); expect(s).toContain('DESCRIPTION:Venceu 2025-12-01')
+  })
+  it('never puts an alarm in the past', () => {
+    // At ten in the morning the alarm of today is over.
+    expect(file(care({ tasks: [task({ first: '2026-01-10' })] }), '2026-01-10', 10)).toContain('DTSTART;VALUE=DATE:20260111')
+    expect(file(care({ warranty: '2026-01-13' }), '2026-01-10', 10)).toContain('TRIGGER:-P1DT15H')
+    expect(file(care({ warranty: '2026-01-13' }))).toContain('TRIGGER:-P2DT15H')
+    expect(file(care({ warranty: '2026-01-11' }), '2026-01-10', 10)).toContain('TRIGGER:PT9H')
   })
   it('keeps lines to 75 bytes and letters whole', () => {
     const line = `SUMMARY:${'ção á€😀'.repeat(30)}`, out = fold(line)

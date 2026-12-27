@@ -85,7 +85,11 @@ export const floor = computed<Floor>(() => doc.home.floors.find(f => f.id === ui
 export const faces = computed(() => namedFaces(floor.value))
 export const places = computed(() => indexPlaces(doc.home))
 export const clashes = computed(() => allClashes(floor.value))
-export const late = computed(() => lateCount(doc.home, today()))
+/** Today. An open page can stay open overnight. */
+export const nowDay = ref(today())
+export const checkDay = () => { nowDay.value = today() }
+
+export const late = computed(() => lateCount(doc.home, nowDay.value))
 export const floorsSorted = computed(() => [...doc.home.floors].sort((a, b) => a.level - b.level))
 /** Grows with each change, also during a drag. The 3D view listens to it. */
 export const touched = ref(0)
@@ -130,14 +134,17 @@ function dropLost() {
 
 function show(h: Home | null) {
   if (!h) return
+  const was = wallShape()
   doc.home = h
   steps.value++; touched.value++
   if (!h.floors.some(f => f.id === ui.floorId)) ui.floorId = h.floors[0].id
   if (ui.sel && ui.sel.type !== 'image' && !selected.value) ui.sel = null
   if (ui.routeId && !floor.value.routes.some(r => r.id === ui.routeId)) ui.routeId = null
   dropLost()
-  if (!floor.value.walls.some(w => w.id === ui.wallId)) ui.drill = null
+  if (wallShape() !== was) ui.drill = null
 }
+/** A drill point is a distance along a wall. It means nothing when the wall is another one. */
+const wallShape = () => { const w = floor.value.walls.find(x => x.id === ui.wallId); return w ? JSON.stringify([w.a, w.b, w.thickness]) : '' }
 export function undo() { const h = log.undo<Home>(); show(h); if (h) saveSoon() }
 export function redo() { const h = log.redo<Home>(); show(h); if (h) saveSoon() }
 /** Forgets a drag that was not finished. */
@@ -153,6 +160,7 @@ let changes = 0
 let device = read('planta.device') ?? newDevice(true)
 let mark: Pick<Home, 'seen' | 'changed'> = { seen: {}, changed: '' }
 let savedSeen: Home['seen'] = {}
+let apart = false
 function newDevice(keep: boolean): string {
   const id = uid()
   if (keep) write('planta.device', id)
@@ -182,11 +190,12 @@ export function saveNow(): Promise<unknown> {
     try {
       rev = await storage.save(copy, rev)
       savedSeen = copy.seen
+      apart = false
       if (mine === changes && (ui.save === 'saving' || ui.save === 'error')) ui.save = 'saved'
     } catch (e) {
       ui.save = e instanceof ConflictError ? 'conflict' : 'error'
-      // Two tabs of one device went apart. This one goes on as another device, so that no copy looks newer by mistake.
-      if (ui.save === 'conflict') { device = newDevice(false); mark = { ...mark, seen: { ...savedSeen } }; touch() }
+      // The saved copy and this one went apart. This one goes on as another device, so that no copy looks newer by mistake.
+      if (!apart) { apart = true; device = newDevice(false); mark = { ...mark, seen: { ...savedSeen } }; touch() }
     }
   })
   return queue
@@ -250,7 +259,8 @@ export async function start(): Promise<void> {
   try { if (id && (await openHome(id))) ui.ready = true } catch (e) { say(problemText(e)) }
   void navigator.storage?.persist?.().catch(() => false)
   const flush = () => { if (ui.ready && ui.save === 'saving') void saveNow() }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) flush() })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); else checkDay() })
+  setInterval(checkDay, 6e4)
   window.addEventListener('pagehide', flush)
 }
 
@@ -399,8 +409,18 @@ export async function exportFile(): Promise<{ name: string; blob: Blob }> {
   if (missing.length) say(tr(`${missing.length} foto(s) ou PDF(s) não foram encontrados e ficaram fora do arquivo.`, `${missing.length} photo(s) or PDF(s) were not found and are not in the file.`))
   return { name: `${slug()}-${today()}.planta.json`, blob: new Blob(parts, { type: 'application/json' }) }
 }
-const slug = () => doc.home.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '-').toLowerCase() || 'casa'
-export async function download() { const f = await exportFile(); saveAs(f.blob, f.name) }
+const slug = (n = doc.home.name) => n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '-').toLowerCase() || 'casa'
+export async function download() {
+  try { const f = await exportFile(); saveAs(f.blob, f.name) } catch { say(tr('Não consegui exportar. Feche outras abas e tente de novo.', 'The export did not work. Close other tabs and try again.')) }
+}
+/** Downloads the saved copy of a home, also when another home is open. */
+export async function downloadStored(id: string) {
+  try {
+    await queue
+    const h = (await storage.load(id))!.home, { parts } = await exportHome(h, p => storage.getPhoto(id, p))
+    saveAs(new Blob(parts, { type: 'application/json' }), `${slug(h.name)}-${today()}.planta.json`)
+  } catch { say(tr('Não consegui exportar esta casa.', 'This home could not be exported.')) }
+}
 
 /** Phones only share known kinds of files, and JSON is not one of them. The same text goes out as a .txt file. */
 const asText = (b: Blob[], name: string) => new File(b, name.replace(/\.json$/, '.txt'), { type: 'text/plain' })
@@ -465,6 +485,7 @@ const forgetPhoto = (key: string) => { const u = urls.get(key); if (u) URL.revok
 export async function acceptFile(data: ReturnType<typeof importHome>, copy: boolean, was?: number): Promise<boolean> {
   // The home that the file replaces does not need another save.
   if (!(ui.ready && doc.home.id === data.home.id && !copy) && !(await canLeave())) return false
+  else if (!copy && ui.save === 'conflict' && !confirm(tr('As últimas mudanças desta aba não foram salvas, e não estão nesta comparação. Trocar e perder essas mudanças?', 'The last changes of this tab are not saved, and they are not in this comparison. Replace and lose them?'))) return false
   await queue
   const h = data.home
   if (copy) { h.id = uid(); h.name = `${h.name} (${tr('cópia', 'copy')})` }
@@ -475,7 +496,7 @@ export async function acceptFile(data: ReturnType<typeof importHome>, copy: bool
     return false
   }
   // Changes that were left behind can still be on another device. A new mark keeps later changes apart from them.
-  if (offer.value && offer.value.relation !== 'fileNewer') device = newDevice(true)
+  if (offer.value?.relation !== 'fileNewer') device = newDevice(true)
   offer.value = null
   for (const k of [...urls.keys()]) if (k.startsWith(`${h.id}/`)) forgetPhoto(k)
   await refreshHomes()
@@ -541,6 +562,8 @@ export function deletePlace(id: string) {
   say(tr('Lugar removido. As coisas dele ficaram sem lugar.', 'Place removed. Its things now have no place.'), true)
 }
 
+/** Says that records moved with a corner. */
+export const sayMoved = (n: number) => { if (n) say(tr(`${n} registro(s) mantiveram a distância até o canto mais perto, e o canto mudou de lugar. Confira essas medidas.`, `${n} record(s) kept their distance to the nearest corner, and that corner moved. Check those measures.`), true) }
 export function finishRoute() {
   const r = floor.value.routes.find(x => x.id === ui.routeId)
   ui.routeId = null
@@ -566,7 +589,7 @@ export function goWall(id: string, side: Side, drill: { s: number; z: number } |
   ui.tool = 'drill'
 }
 /** Opens the wall view for an element in a wall, on the side from which it was measured. */
-export function goSpot(at: InWall) { ui.wallId = at.wall; ui.side = at.side; ui.view = 'wall'; ui.tool = 'select' }
+export function goSpot(at: InWall) { ui.drill = null; ui.wallId = at.wall; ui.side = at.side; ui.view = 'wall'; ui.tool = 'select' }
 export function flyTo(target: Parent, thing: string | null = null) {
   const ix = places.value
   const holder = holderOf(ix, target)

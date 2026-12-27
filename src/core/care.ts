@@ -101,10 +101,16 @@ export function calendarFile(home: Pick<Home, 'care' | 'name'>, now: Day, words:
       `SUMMARY:${escape(title)}`, ...(note ? [`DESCRIPTION:${escape(note)}`] : []), ...(repeat ? [repeat] : []), 'TRANSP:TRANSPARENT',
       'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${escape(title)}`, `TRIGGER:${alarm}`, 'END:VALARM', 'END:VEVENT')
   }
+  const rung = stamp.getHours() >= 9
   for (const d of dueList(home, now)) {
-    if (!d.task) { event(`${d.care.id}-warranty`, d.date, `${words.warranty}: ${d.care.name}`, d.care.note, null, '-P13DT15H'); continue }
-    // A late task starts today. An event in the past would never ring.
-    const date = d.days < 0 ? now : d.date
+    if (!d.task) {
+      // Two weeks before, or as early as an alarm can still ring.
+      const lead = Math.max(0, Math.min(14, d.days - (rung ? 1 : 0)))
+      event(`${d.care.id}-warranty`, d.date, `${words.warranty}: ${d.care.name}`, d.care.note, null, lead ? `-P${lead - 1}DT15H` : 'PT9H')
+      continue
+    }
+    // An alarm in the past would never ring. So a late task gets the next morning that comes.
+    const soon = rung ? addDays(now, 1) : now, date = d.date < soon ? soon : d.date
     event(d.task.id, date, `${d.task.name}: ${d.care.name}`, d.days < 0 ? `${words.late} ${d.date}` : d.care.note, rule(d.task, date), 'PT9H')
   }
   lines.push('END:VCALENDAR')

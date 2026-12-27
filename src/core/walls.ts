@@ -148,6 +148,43 @@ export function faceSpans(floor: Pick<Floor, 'walls'>, w: Wall, side: Side): Spa
   return subtractIntervals(out, cuts).filter(([a, b]) => b - a > 1).map(([from, to]) => ({ from, to }))
 }
 
+/**
+ * The same parts, up to the corners that a person can see.
+ * A wall can continue in another wall in one straight line. The joint is only on the plan, so no measure starts there.
+ * The values can lie before the start or after the end of this wall.
+ */
+export function cornerSpans(floor: Pick<Floor, 'walls'>, w: Wall, side: Side): Span[] {
+  const f = frameOf(w), own = faceSpans(floor, w, side)
+  if (!own.length) return own
+  const more: Span[] = []
+  const seen = new Set([w.id])
+  for (let ends = [w.a, w.b]; ends.length;) {
+    const next: Vec[] = []
+    for (const v of floor.walls) {
+      if (seen.has(v.id) || v.thickness !== w.thickness || !ends.some(p => dist(p, v.a) <= JOIN || dist(p, v.b) <= JOIN)) continue
+      const g = frameOf(v), along = dot(f.u, g.u)
+      if (Math.abs(cross(f.u, g.u)) > 0.02) continue
+      seen.add(v.id); next.push(v.a, v.b)
+      for (const s of faceSpans(floor, v, along > 0 ? side : other(side))) {
+        const [from, to] = [s.from, s.to].map(x => toWall(f, fromWall(g, x, 0)).s).sort((a, b) => a - b)
+        more.push({ from, to })
+      }
+    }
+    ends = next
+  }
+  return own.map(o => {
+    const r = { ...o }
+    for (let grew = true; grew;) {
+      grew = false
+      for (const m of more) {
+        if (Math.abs(m.from - r.to) < 1.5 && m.to > r.to + 0.01) { r.to = m.to; grew = true }
+        if (Math.abs(m.to - r.from) < 1.5 && m.from < r.from - 0.01) { r.from = m.from; grew = true }
+      }
+    }
+    return r
+  })
+}
+
 export function spanAt(spans: Span[], s: number): Span | null {
   if (!spans.length) return null
   const gap = (v: Span) => Math.max(v.from - s, s - v.to, 0)

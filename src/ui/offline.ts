@@ -39,7 +39,8 @@ export async function startOffline(): Promise<void> {
 
 /** Changes to the new version. Save everything before. */
 export function useNewVersion(): void {
-  if (!waiting) { location.reload(); return }
+  // Another tab can have changed to it already.
+  if (!waiting || waiting.state !== 'installed') { location.reload(); return }
   navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true })
   waiting.addEventListener('statechange', () => { if (waiting?.state === 'activated') location.reload() })
   waiting.postMessage('use-new-version')

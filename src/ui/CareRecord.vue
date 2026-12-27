@@ -2,8 +2,8 @@
 import { computed, reactive, ref } from 'vue'
 import type { Care, CareTask } from '../core/types'
 import { uid } from '../core/types'
-import { addMonths, daysBetween, isDay, lastDone, markDone, nextDue, today } from '../core/care'
-import { edit, flyTo, hasCalendar, home, openCare, places, say, select, tr, ui } from './app'
+import { addMonths, daysBetween, isDay, lastDone, markDone, nextDue } from '../core/care'
+import { edit, flyTo, hasCalendar, home, nowDay, openCare, places, say, select, tr, ui } from './app'
 import { pathOf, pathText } from '../core/places'
 import { dayText, dueText, everyText, kindText } from './dates'
 import Icon from './Icon.vue'
@@ -11,7 +11,7 @@ import NumField from './NumField.vue'
 import Photos from './Photos.vue'
 
 const props = defineProps<{ care: Care }>()
-const now = today()
+const now = nowDay
 const val = (e: Event) => (e.target as HTMLInputElement).value
 const day = (e: Event) => (isDay(val(e)) ? val(e) : null)
 const place = computed(() => {
@@ -29,18 +29,18 @@ function show() {
   ui.view = 'plan'
   select(at.t, at.id)
 }
-function warrantyIn(months: number) { edit(() => { props.care.warranty = addMonths(props.care.bought ?? now, months) }) }
+function warrantyIn(months: number) { edit(() => { props.care.warranty = addMonths(props.care.bought ?? now.value, months) }) }
 
 // Tasks
 const ideas = computed(() => [tr('Trocar o filtro', 'Change the filter'), tr('Limpar o ar-condicionado', 'Clean the air conditioner'), tr('Limpar por dentro', 'Clean the inside'), tr('Revisão com técnico', 'Service by a technician'), tr('Conferir vazamento', 'Look for leaks'), tr('Lubrificar', 'Oil it')])
 const openTask = ref('')
 function addTask() {
-  const t: CareTask = { id: uid(), name: '', every: 6, unit: 'month', first: addMonths(now, 6) }
+  const t: CareTask = { id: uid(), name: '', every: 6, unit: 'month', first: addMonths(now.value, 6) }
   edit(() => props.care.tasks.push(t)); openTask.value = t.id
 }
-const row = (t: CareTask) => { const date = nextDue(props.care, t); return { last: lastDone(props.care, t), date, days: date ? daysBetween(now, date) : 0 } }
+const row = (t: CareTask) => { const date = nextDue(props.care, t); return { last: lastDone(props.care, t), date, days: date ? daysBetween(now.value, date) : 0 } }
 function done(t: CareTask) {
-  edit(() => markDone(props.care, t, now))
+  edit(() => markDone(props.care, t, now.value))
   const n = nextDue(props.care, t)
   const again = hasCalendar() ? tr(' Baixe a agenda de novo.', ' Download the calendar again.') : ''
   say(n ? tr(`Feito. A próxima vez é em ${dayText(n)}.${again}`, `Done. The next time is ${dayText(n)}.${again}`) : tr('Feito.', 'Done.'), true)
@@ -51,7 +51,7 @@ function dropTask(t: CareTask) { edit(() => { props.care.tasks = props.care.task
 const log = computed(() => [...props.care.log].sort((a, b) => b.date.localeCompare(a.date)))
 const openLog = ref('')
 const fresh = reactive({ text: '' })
-function addLog() { const id = uid(), text = fresh.text.trim(); if (!text) return; edit(() => props.care.log.push({ id, date: now, task: null, text, files: [] })); fresh.text = ''; openLog.value = id }
+function addLog() { const id = uid(), text = fresh.text.trim(); if (!text) return; edit(() => props.care.log.push({ id, date: now.value, task: null, text, files: [] })); fresh.text = ''; openLog.value = id }
 function remove() { const id = props.care.id; edit(h => { h.care = h.care.filter(c => c.id !== id) }); openCare(null); say(tr('Ficha removida, com os papéis dela.', 'Record removed, with its papers.'), true) }
 </script>
 <template>

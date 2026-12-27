@@ -99,7 +99,7 @@ describe('rooms', () => {
 })
 
 describe('changes', () => {
-  it('moves a corner with both walls, and keeps elements in place', () => {
+  it('moves a corner with both walls, and keeps elements at their distance to the nearest corner', () => {
     const f = box()
     f.points.push({ id: 'p', kind: 'socket', name: '', layer: 'conduit', at: spot({ s: 300 }), w: 7, h: 12, circuit: null, source: { how: 'measured', note: '' }, photos: [] })
     const before = resolveSpot(f, f.points[0].at)!
@@ -108,7 +108,7 @@ describe('changes', () => {
     expect(near(resolveSpot(f, f.points[0].at)!, before)).toBe(true)
     moveNode(f, { x: 400, y: 0 }, { x: 450, y: 0 })
     expect(f.walls[1].a.x).toBe(450)
-    expect(near(resolveSpot(f, f.points[0].at)!, before)).toBe(true)
+    expect(Math.abs(resolveSpot(f, f.points[0].at)!.x - before.x - 50)).toBeLessThan(2)
   })
   it('takes the walls of a T joint along', () => {
     const f = floorOf(...box().walls, wall('t', 200, 0, 200, 300))
@@ -120,7 +120,7 @@ describe('changes', () => {
     const f = box()
     const face = findFaces(f.walls)[0]
     const i = face.edges.findIndex(e => e.wall === 'n')
-    expect(setEdgeLength(f, face.edges, i, 350)).toBe(true)
+    expect(setEdgeLength(f, face.edges, i, 350)).toBe(0)
     expect(findFaces(f.walls)[0].area).toBeCloseTo(350 * 290)
     const again = findFaces(f.walls)[0]
     setEdgeLength(f, again.edges, again.edges.findIndex(e => e.wall === 'e'), 333.5, true)

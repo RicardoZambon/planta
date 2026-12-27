@@ -1,6 +1,6 @@
 import type { Home } from './types'
 import { VERSION } from './types'
-import { migrate, readHome } from './file'
+import { migrate, readHome, usedPhotos } from './file'
 
 export interface HomeInfo { id: string; name: string; saved: string }
 export interface Loaded { home: Home; rev: number }
@@ -26,6 +26,7 @@ export interface HomeStorage {
   sizes(home: string): Promise<Map<string, number>>
   /**
    * Saves a home with all its photos in one step, over any older copy.
+   * A stored photo that the home uses stays when `photos` does not have it.
    * With `rev` it throws ConflictError when the saved copy is not that one. 0 means that there must be none.
    */
   replace(home: Home, photos: Map<string, Blob>, rev?: number): Promise<number>
@@ -61,7 +62,8 @@ export class MemoryStorage implements HomeStorage {
   async replace(home: Home, photos: Map<string, Blob>, was?: number) {
     if (was !== undefined && (this.rows.get(home.id)?.rev ?? 0) !== was) throw new ConflictError()
     const rev = (this.rows.get(home.id)?.rev ?? 0) + 1
-    await this.remove(home.id)
+    const used = usedPhotos(home)
+    await this.removePhotos(home.id, (await this.listPhotos(home.id)).filter(id => !used.has(id)))
     this.rows.set(home.id, row(home, rev))
     for (const [id, b] of photos) await this.putPhoto(home.id, id, b)
     return rev
@@ -78,26 +80,35 @@ const range = (home: string) => IDBKeyRange.bound(`${home}/`, `${home}/\uffff`)
 
 export class BrowserStorage implements HomeStorage {
   private db: IDBDatabase
-  private constructor(db: IDBDatabase) { this.db = db }
+  private name: string
+  private constructor(db: IDBDatabase, name: string) { this.db = db; this.name = name }
+  /** Browsers can close a database, for example on a phone that was asleep. Then it opens again. */
+  private async start(stores: string | string[], mode: IDBTransactionMode = 'readonly'): Promise<IDBTransaction> {
+    try { return this.db.transaction(stores, mode) } catch (e) {
+      if ((e as Error).name !== 'InvalidStateError') throw e
+      this.db = (await BrowserStorage.open(this.name)).db
+      return this.db.transaction(stores, mode)
+    }
+  }
 
   static async open(name = 'planta'): Promise<BrowserStorage> {
     const r = indexedDB.open(name, 1)
     r.onupgradeneeded = () => { r.result.createObjectStore('homes', { keyPath: 'id' }); r.result.createObjectStore('photos') }
     const db = await ask(r)
     db.onversionchange = () => db.close()
-    return new BrowserStorage(db)
+    return new BrowserStorage(db, name)
   }
   async list() {
-    const rows = await ask(this.db.transaction('homes').objectStore('homes').getAll() as IDBRequest<Row[]>)
+    const rows = await ask((await this.start('homes')).objectStore('homes').getAll() as IDBRequest<Row[]>)
     return rows.map(({ id, name, saved }) => ({ id, name, saved })).sort((a, b) => b.saved.localeCompare(a.saved))
   }
   async load(id: string) {
-    const r = await ask(this.db.transaction('homes').objectStore('homes').get(id) as IDBRequest<Row | undefined>)
+    const r = await ask((await this.start('homes')).objectStore('homes').get(id) as IDBRequest<Row | undefined>)
     return r ? { home: readHome(migrate(r.home as Record<string, unknown>, r.version), true), rev: r.rev } : null
   }
   async save(home: Home, rev: number) {
     const next = row(home, rev + 1)
-    const t = this.db.transaction('homes', 'readwrite'), s = t.objectStore('homes')
+    const t = await this.start('homes', 'readwrite'), s = t.objectStore('homes')
     const end = done(t)
     // The read and the write are in one transaction, so two tabs cannot mix.
     const old = await ask(s.get(home.id) as IDBRequest<Row | undefined>)
@@ -107,30 +118,30 @@ export class BrowserStorage implements HomeStorage {
     return rev + 1
   }
   async remove(id: string) {
-    const t = this.db.transaction(['homes', 'photos'], 'readwrite')
+    const t = await this.start(['homes', 'photos'], 'readwrite')
     t.objectStore('homes').delete(id); t.objectStore('photos').delete(range(id))
     await done(t)
   }
   async putPhoto(home: string, id: string, data: Blob) {
-    const t = this.db.transaction('photos', 'readwrite')
+    const t = await this.start('photos', 'readwrite')
     t.objectStore('photos').put(data, photoKey(home, id))
     await done(t)
   }
   async getPhoto(home: string, id: string) {
-    return (await ask(this.db.transaction('photos').objectStore('photos').get(photoKey(home, id)) as IDBRequest<Blob | undefined>)) ?? null
+    return (await ask((await this.start('photos')).objectStore('photos').get(photoKey(home, id)) as IDBRequest<Blob | undefined>)) ?? null
   }
   async listPhotos(home: string) {
-    const keys = await ask(this.db.transaction('photos').objectStore('photos').getAllKeys(range(home)))
+    const keys = await ask((await this.start('photos')).objectStore('photos').getAllKeys(range(home)))
     return keys.map(k => String(k).slice(home.length + 1))
   }
   async removePhotos(home: string, ids: string[]) {
-    const t = this.db.transaction('photos', 'readwrite')
+    const t = await this.start('photos', 'readwrite')
     for (const id of ids) t.objectStore('photos').delete(photoKey(home, id))
     await done(t)
   }
   async sizes(home: string) {
     const out = new Map<string, number>()
-    const r = this.db.transaction('photos').objectStore('photos').openCursor(range(home))
+    const r = (await this.start('photos')).objectStore('photos').openCursor(range(home))
     await new Promise<void>((ok, no) => {
       r.onerror = () => no(r.error)
       r.onsuccess = () => {
@@ -143,14 +154,15 @@ export class BrowserStorage implements HomeStorage {
     return out
   }
   async replace(home: Home, photos: Map<string, Blob>, was?: number) {
-    const t = this.db.transaction(['homes', 'photos'], 'readwrite')
+    const t = await this.start(['homes', 'photos'], 'readwrite')
     const end = done(t)
     const homes = t.objectStore('homes'), store = t.objectStore('photos')
     const old = await ask(homes.get(home.id) as IDBRequest<Row | undefined>)
     if (was !== undefined && (old?.rev ?? 0) !== was) { t.abort(); await end.catch(() => {}); throw new ConflictError() }
     const rev = (old?.rev ?? 0) + 1
     homes.put(row(home, rev))
-    store.delete(range(home.id))
+    const used = usedPhotos(home)
+    for (const k of await ask(store.getAllKeys(range(home.id)))) if (!used.has(String(k).slice(home.id.length + 1))) store.delete(k)
     for (const [id, b] of photos) store.put(b, photoKey(home.id, id))
     await end
     return rev

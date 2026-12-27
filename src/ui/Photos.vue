@@ -14,9 +14,8 @@ async function add(e: Event) {
   input.value = ''
   busy.value = true
   // Letters on a paper need more pixels than a wall.
-  for (const f of files) { const p = await addPhoto(f, props.docs ? 2000 : 1600); if (p) props.ids.push(p.id) }
+  for (const f of files) { const p = await addPhoto(f, props.docs ? 2000 : 1600); if (p) { props.ids.push(p.id); commit() } }
   busy.value = false
-  commit()
 }
 const show = (id: string) => { ui.photo = { ids: props.ids, at: props.ids.indexOf(id) } }
 function drop(id: string) { props.ids.splice(props.ids.indexOf(id), 1); commit(); say(tr('Arquivo removido.', 'File removed.'), true) }

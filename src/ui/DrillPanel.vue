@@ -3,8 +3,9 @@ import { computed } from 'vue'
 import type { Wall } from '../core/types'
 import { layerOf, pointStyle } from '../core/catalog'
 import type { DrillReport, Finding, WallElement } from '../core/drill'
-import { sToView, viewToS } from '../core/walls'
-import { floor, home, name, numText, select, tr, ui } from './app'
+import { cross } from '../core/geometry'
+import { frameOf, fromWall, sToView, viewToS } from '../core/walls'
+import { floor, home, name, numText, select, tr, ui, wallFrom } from './app'
 import { howText } from './words'
 import NumField from './NumField.vue'
 import Sign from './Sign.vue'
@@ -18,7 +19,14 @@ const ends = computed(() => {
   const v = [sToView(ui.side, span.from), sToView(ui.side, span.to)].sort((a, b) => a - b)
   return { left: v[0], right: v[1], x: sToView(ui.side, ui.drill.s) }
 })
-const setX = (x: number) => { if (ui.drill) ui.drill = { ...ui.drill, s: viewToS(ui.side, x) } }
+function setX(x: number) {
+  if (!ui.drill) return
+  const s = viewToS(ui.side, x), f = frameOf(props.wall), z = ui.drill.z
+  // The corner can belong to the next wall in the same line. Then the point is in that wall.
+  const next = s < 0 || s > f.length ? wallFrom(fromWall(f, s, (ui.side === 'L' ? 1 : -1) * (f.half - 0.5)), 1) : null
+  if (next && next.wall.id !== props.wall.id && Math.abs(cross(f.u, frameOf(next.wall).u)) < 0.03) { ui.wallId = next.wall.id; ui.side = next.side; ui.drill = { s: next.s, z }; return }
+  ui.drill = { ...ui.drill, s }
+}
 const title = (e: WallElement) => { const k = e.pointKind ? name(pointStyle(e.pointKind)) : name(layerOf(e.layer)); return e.name ? `${k}: ${e.name}` : k }
 const way = (f: Finding) => {
   const h = Math.abs(f.dx) < 0.5 ? '' : f.dx > 0 ? tr('à direita', 'to the right') : tr('à esquerda', 'to the left')
@@ -36,7 +44,7 @@ const breaker = ({ element: e, circuits }: Finding) => {
   return e.layer === 'conduit' ? tr('Circuito não registrado. Desligue o disjuntor geral.', 'Circuit not recorded. Turn off the main breaker.') : ''
 }
 const depthText = (f: Finding) => f.depth === null ? tr('Profundidade não registrada', 'Depth not recorded')
-  : f.depth > props.wall.thickness ? tr('Passa fora do corpo desta parede', 'Runs outside the body of this wall')
+  : f.depth > props.wall.thickness ? tr('Passa fora do corpo desta parede', 'Runs outside the body of this wall') + (f.reaches ? tr(', e seu furo pode chegar lá', ', and your hole can get there') : '')
   : tr(`Registrado a ${numText(f.depth)} cm de profundidade`, `Recorded ${numText(f.depth)} cm deep`) + (f.reaches ? tr(', seu furo pode chegar lá', ', your hole can get there') : tr(`, seu furo tem ${numText(ui.drillDepth)} cm`, `, your hole is ${numText(ui.drillDepth)} cm`))
 /** What is left between the hole and the pipe, when the measure is wrong by its margin. */
 const left = (f: Finding) => Math.max(0, Math.floor((f.clearance - f.margin) * 10) / 10)

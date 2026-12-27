@@ -1,7 +1,7 @@
 import type { Floor, Home, How, PointKind, RouteKind, Side, Source, Wall } from './types'
 import { inWall } from './types'
 import { clipByValue, dot, nearestOnSegment } from './geometry'
-import { depthToQ, faceSpans, frameOf, openingsOf, qToDepth, resolveSpot, spanAt, toWall, wallHeight, wallOutline, type Span } from './walls'
+import { depthToQ, cornerSpans, frameOf, openingsOf, qToDepth, resolveSpot, spanAt, toWall, wallHeight, wallOutline, type Span } from './walls'
 
 /**
  * How far a record can be from the truth, in cm.
@@ -57,6 +57,8 @@ export interface WallElement {
   q: [number, number] | null
   /** False when it is only near the wall: in the floor, the ceiling or another wall. */
   inside: boolean
+  /** Pipes and wires that end at this point, in any wall. */
+  feeds: { layer: RouteKind; circuit: string | null }[]
   /** The person whose version this is, when two versions wait for a choice. */
   aside?: string
 }
@@ -78,7 +80,10 @@ export function wallElements(home: Plan, floor: Floor, wall: Wall, drill?: { sid
     const of = home.floors.find(x => x.id === c.floor) ?? floor
     return c.hidden.routes.length + c.hidden.points.length ? [{ fl: { ...of, walls: c.hidden.walls, routes: c.hidden.routes, points: c.hidden.points }, dz: elevation(home, of) - base, aside: { aside: c.by } }] : []
   })
-  for (const { fl, dz, aside } of [...home.floors.map(x => ({ fl: x, dz: elevation(home, x) - base, aside: {} })), ...waiting]) {
+  const all = [...home.floors.map(x => ({ fl: x, dz: elevation(home, x) - base, aside: {} })), ...waiting]
+  /** All corners of all routes. A route that this wall does not see can still go into a box that it sees. */
+  const corners = all.flatMap(({ fl, dz }) => fl.routes.flatMap(r => r.points.flatMap(p => { const at = resolveSpot(fl, p); return at ? [{ r, x: at.x, y: at.y, z: at.z + dz, spread: at.spread }] : [] })))
+  for (const { fl, dz, aside } of all) {
     for (const r of fl.routes) {
       const radius = r.diameter / 2
       const margin = MARGIN[r.source.how]
@@ -107,7 +112,7 @@ export function wallElements(home: Plan, floor: Floor, wall: Wall, drill?: { sid
         q0 = Math.min(q0, part[0].q, part[1].q); q1 = Math.max(q1, part[0].q, part[1].q)
         if (own || Math.min(Math.abs(part[0].q), Math.abs(part[1].q)) <= f.half + eq || part[0].q * part[1].q < 0) inside = true
       }
-      if (lines.length) out.push({ type: 'route', id: r.id, floor: fl.id, layer: r.kind, pointKind: null, name: r.name, circuit: r.circuit, source: r.source, lines, box: null, radius, extra, q: known ? [q0, q1] : null, inside, ...aside })
+      if (lines.length) out.push({ type: 'route', id: r.id, floor: fl.id, layer: r.kind, pointKind: null, name: r.name, circuit: r.circuit, source: r.source, lines, box: null, radius, extra, q: known ? [q0, q1] : null, inside, feeds: [], ...aside })
     }
     for (const p of fl.points) {
       const at = resolveSpot(fl, p.at)
@@ -122,6 +127,9 @@ export function wallElements(home: Plan, floor: Floor, wall: Wall, drill?: { sid
         hw = (along * p.w) / 2 + across * (BOX_DEPTH + at.spread)
         hq = (across * p.w) / 2 + along * (BOX_DEPTH + at.spread)
       }
+      const g = host ?? { a: at, u: { x: 1, y: 0 }, n: { x: 0, y: 1 }, length: 0, half: BOX_DEPTH }, c0 = toWall(g, at)
+      const wide = host ? p.w / 2 : hw
+      const feeds = corners.filter(k => { const t = toWall(g, k); return Math.abs(t.s - c0.s) <= wide + FEED && Math.abs(k.z - z) <= hz + FEED && Math.abs(t.q - c0.q) <= 2 * g.half + at.spread + k.spread }).map(k => ({ layer: k.r.kind, circuit: k.r.circuit }))
       const margin = MARGIN[p.source.how]
       if (!own && (c.q - hq > f.half + margin + beyondL || c.q + hq < -f.half - margin - beyondR)) continue
       let q: [number, number] | null = null
@@ -131,7 +139,7 @@ export function wallElements(home: Plan, floor: Floor, wall: Wall, drill?: { sid
       } else if (!own) q = [c.q - hq, c.q + hq]
       out.push({
         type: 'point', id: p.id, floor: fl.id, layer: p.layer, pointKind: p.kind, name: p.name, circuit: p.circuit, source: p.source,
-        lines: [], box: { s0: c.s - hw, s1: c.s + hw, z0: z - hz, z1: z + hz }, radius: 0, extra: 0, q, inside: own || Math.abs(c.q) - hq <= f.half, ...aside,
+        lines: [], box: { s0: c.s - hw, s1: c.s + hw, z0: z - hz, z1: z + hz }, radius: 0, extra: 0, q, inside: own || Math.abs(c.q) - hq <= f.half, feeds, ...aside,
       })
     }
   }
@@ -233,7 +241,7 @@ export function checkDrill(home: Plan, floor: Floor, wall: Wall, input: DrillInp
       at: { s: at.s, z: at.z },
       dx: (at.s - input.s) * (input.side === 'R' ? 1 : -1), dz: at.z - input.z,
       depth, reaches: depth === null ? null : input.depth >= depth - margin,
-      circuits: circuitsOf(element, elements),
+      circuits: circuitsOf(element),
     })
   }
   const rank = { hit: 0, close: 1, near: 2 }
@@ -243,35 +251,31 @@ export function checkDrill(home: Plan, floor: Floor, wall: Wall, input: DrillInp
   for (const e of elements) {
     if (e.type !== 'point' || !e.box || !e.inside || e.pointKind === 'drain') continue
     const box = e.box
-    const fed = elements.some(r => r.type === 'route' && sameUse(r.layer, e.layer) && endsAtBox(r, box))
-    if (fed) continue
-    const reach = (box.s1 - box.s0) / 2 + 10
+    // A route feeds a box only with an end or a corner at it. One that passes by does not.
+    if (e.feeds.some(r => sameUse(r.layer, e.layer))) continue
+    const reach = (box.s1 - box.s0) / 2 + 10 + MARGIN[e.source.how]
     const mid = (box.s0 + box.s1) / 2
     if (Math.abs(mid - input.s) <= reach + bit) unrecorded.push({ element: e, dx: (mid - input.s) * (input.side === 'R' ? 1 : -1) })
   }
 
-  const outline = wallOutline(floor, wall)[input.side]
+  const outline = wallOutline(floor, wall)[input.side], span = spanAt(cornerSpans(floor, wall, input.side), input.s)
+  // The wall can go on in the next one. Then the point is not outside.
+  const from = Math.min(outline[0], span?.from ?? Infinity), to = Math.max(outline[1], span?.to ?? -Infinity)
   const opening = openingsOf(floor, wall).find(o => Math.abs(o.s - input.s) <= o.w / 2 && input.z >= o.sill && input.z <= o.sill + o.h)
   const top = findings[0]?.level
   return {
     level: top === 'hit' ? 'hit' : top === 'close' || unrecorded.length ? 'close' : top ?? 'none',
     findings, unrecorded, opening: opening?.kind ?? null,
-    outside: input.s < outline[0] || input.s > outline[1] || input.z < 0 || input.z > wallHeight(floor, wall),
+    outside: input.s < from || input.s > to || input.z < 0 || input.z > wallHeight(floor, wall),
     throughWall: input.depth >= wall.thickness,
-    span: spanAt(faceSpans(floor, wall, input.side), input.s),
+    span,
   }
 }
 
 const sameUse = (a: RouteKind, b: RouteKind) => a === b || (isWater(a) && isWater(b))
 const isWater = (k: RouteKind) => k === 'cold' || k === 'hot'
 
-/** A route feeds a box only with an end or a corner at it. One that passes by does not. */
-function endsAtBox(r: WallElement, box: NonNullable<WallElement['box']>): boolean {
-  return r.lines.some(l => l.some(v => Math.hypot(Math.max(box.s0 - v.s, 0, v.s - box.s1), Math.max(box.z0 - v.z, 0, v.z - box.z1)) <= FEED))
-}
-
-function circuitsOf(e: WallElement, all: WallElement[]): (string | null)[] {
-  const box = e.box
-  const joined = box && e.layer === 'conduit' ? all.filter(r => r.type === 'route' && r.layer === 'conduit' && endsAtBox(r, box)).map(r => r.circuit) : []
+function circuitsOf(e: WallElement): (string | null)[] {
+  const joined = e.type === 'point' && e.layer === 'conduit' ? e.feeds.filter(r => r.layer === 'conduit').map(r => r.circuit) : []
   return [...new Set([...(e.circuit || !joined.length ? [e.circuit] : []), ...joined])]
 }

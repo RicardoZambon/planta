@@ -150,3 +150,49 @@ it('refuses a file that is too large for the home, and says it', async () => {
   const ok = await app.addPhoto(new Blob(['%PDF-1.7 something'], { type: 'application/pdf' })); expect(ok).not.toBeNull(); expect(app.isPdf(ok!.id)).toBe(true)
   expect(await app.addPhoto(new Blob(['no'], { type: 'application/pdf' }))).toBeNull()
 })
+/** The same device opens the page again. */
+async function reload() { vi.resetModules(); const a = await import('../src/ui/app.ts'); await a.start(); return a }
+it('does not call a file newer when it lacks work that was only exported', async () => {
+  const kept = new Map(h.kept), { phone } = await otherDevice()
+  h.kept.clear(); for (const [k, v] of kept) h.kept.set(k, v)
+  store.fail = true
+  app.edit(x => { x.name = 'Salvo só no arquivo' }); await app.saveNow(); expect(app.ui.save).toBe('error')
+  await phone.offerFile(await file(app))
+  store.fail = false
+  const again = await reload()
+  again.edit(x => { x.name = 'Sem aquele trabalho' })
+  await phone.offerFile(await file(again)); expect(phone.offer.value!.relation).toBe('both')
+})
+it('does not call a file newer after the home was deleted and an old file came back', async () => {
+  const kept = new Map(h.kept), old = await file(app), { phone } = await otherDevice()
+  h.kept.clear(); for (const [k, v] of kept) h.kept.set(k, v)
+  app.edit(x => { x.name = 'Trabalho novo' }); await phone.offerFile(await file(app))
+  await app.deleteHome(app.home.value.id); await app.offerFile(old)
+  app.edit(x => { x.name = 'Volta' })
+  await phone.offerFile(await file(app)); expect(phone.offer.value!.relation).toBe('both')
+})
+it('keeps a photo that the file lacks, when the home still uses it', async () => {
+  const id = app.home.value.id, was = (await store.load(id))!.rev
+  app.edit(x => { x.photos.push({ id: 'foto', name: '', mime: 'image/jpeg', w: 1, h: 1, added: '' }); x.things[0].photos.push('foto') })
+  await app.saveNow(); await store.putPhoto(id, 'foto', new Blob(['1'])); await store.putPhoto(id, 'solta', new Blob(['2']))
+  const now = (await store.load(id))!; expect(now.rev).toBeGreaterThan(was)
+  await store.replace(now.home, new Map(), now.rev)
+  expect(await store.listPhotos(id)).toEqual(['foto'])
+})
+it('asks before a file replaces a tab with changes that are not saved', async () => {
+  const data = await file(app), id = app.home.value.id, now = (await store.load(id))!
+  await store.save({ ...now.home, name: 'Outra aba' }, now.rev)
+  app.edit(x => { x.name = 'Só nesta aba' }); await app.saveNow(); expect(app.ui.save).toBe('conflict')
+  await app.offerFile(data)
+  expect(await app.acceptFile(app.offer.value!.data, false, app.offer.value!.rev)).toBe(false); expect(h.asked).toBe(1); expect(app.home.value.name).toBe('Só nesta aba')
+})
+it('exports the rest when one photo cannot be read', async () => {
+  app.edit(x => { x.things[0].photos.push('ruim') })
+  store.getPhoto = async () => { throw new Error('closed') }
+  expect((await app.exportFile()).blob.size).toBeGreaterThan(1000)
+})
+it('forgets the drill point when another wall opens', () => {
+  const w = app.floor.value.walls
+  app.goWall(w[0].id, 'R', { s: 50, z: 100 }); app.goSpot({ wall: w[1].id, s: 20, z: 30, side: 'R', depth: null })
+  expect(app.ui.drill).toBeNull()
+})

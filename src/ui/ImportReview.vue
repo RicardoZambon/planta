@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Difference, Group } from '../core/compare'
-import { acceptFile, download, offer, tr } from './app'
+import { usedPhotos } from '../core/file'
+import { acceptFile, downloadStored, offer, tr } from './app'
 import { momentText } from './dates'
 
 const emit = defineEmits<{ cancel: [] }>()
 const o = computed(() => offer.value)
+const missing = computed(() => [...usedPhotos(o.value!.data.home)].filter(id => !o.value!.data.photos.has(id)).length)
 const sure = ref(false), busy = ref(false)
 const words = computed<Record<Group, string>>(() => ({ floors: tr('Andares', 'Floors'), walls: tr('Paredes', 'Walls'), openings: tr('Portas e janelas', 'Doors and windows'), rooms: tr('Cômodos', 'Rooms'), furniture: tr('Móveis', 'Furniture'), routes: tr('Canos e fios', 'Pipes and wires'), points: tr('Tomadas e pontos', 'Sockets and points'), circuits: tr('Circuitos', 'Circuits'), places: tr('Gavetas e lugares', 'Drawers and places'), things: tr('Coisas', 'Things'), care: tr('Garantia e manutenção', 'Warranty and maintenance') }))
 const head = computed(() => ({
@@ -39,6 +41,7 @@ async function take(copy: boolean) {
       <tr v-if="o.here"><th scope="row">{{ tr('Aqui', 'Here') }}</th><td>{{ o.here.name }}<br /><span class="small muted">{{ tr('última mudança:', 'last change:') }} {{ momentText(o.here.changed) }}</span></td></tr>
       <tr><th scope="row">{{ tr('Arquivo', 'File') }}</th><td>{{ o.data.home.name }}<br /><span class="small muted">{{ o.data.home.changed ? tr('última mudança:', 'last change:') : tr('exportado:', 'exported:') }} {{ momentText(o.data.home.changed || o.data.exported) }}</span></td></tr>
     </tbody></table>
+    <p v-if="missing" class="warn">{{ tr(`${missing} foto(s) ou PDF(s) não vieram no arquivo. Os que já estão aqui continuam.`, `${missing} photo(s) or PDF(s) are not in the file. The ones that are here stay.`) }}</p>
     <section v-if="o.diff.length" class="diff"><h3>{{ tr('Diferenças', 'Differences') }}</h3>
       <div v-for="d in o.diff" :key="d.group"><b>{{ words[d.group] }}</b><p v-for="r in rows(d)" :key="r.text" class="small" :class="{ lost: r.lost }">{{ r.text }}: {{ listText(r.n) }}</p></div></section>
     <p v-else-if="o.here" class="small muted">{{ tr('Só o nome da casa ou dados das fotos são diferentes.', 'Only the name of the home or data of the photos are different.') }}</p>
@@ -46,7 +49,7 @@ async function take(copy: boolean) {
     <template v-else>
       <button class="main" :disabled="busy" @click="take(true)">{{ tr('Guardar as duas', 'Keep both') }}</button>
       <button v-if="!sure" class="danger" :disabled="busy" @click="sure = true">{{ tr('Trocar a daqui pela do arquivo', 'Replace the one here with the file') }}</button>
-      <div v-else class="bad stack"><p>{{ tr('A casa daqui será apagada, com as mudanças que só ela tem. Isto não pode ser desfeito.', 'The home here will be deleted, with the changes that only it has. This cannot be undone.') }}</p><div class="row wrap"><button v-if="o.here" @click="download">{{ tr('Exportar a casa aberta antes', 'Export the open home first') }}</button><button class="danger" :disabled="busy" @click="take(false)">{{ tr('Apagar a daqui e trocar', 'Delete the one here and replace it') }}</button></div></div>
+      <div v-else class="bad stack"><p>{{ tr('A casa daqui será apagada, com as mudanças que só ela tem. Isto não pode ser desfeito.', 'The home here will be deleted, with the changes that only it has. This cannot be undone.') }}</p><div class="row wrap"><button v-if="o.here" @click="downloadStored(o.data.home.id)">{{ tr('Exportar a casa daqui antes', 'Export the home here first') }}</button><button class="danger" :disabled="busy" @click="take(false)">{{ tr('Apagar a daqui e trocar', 'Delete the one here and replace it') }}</button></div></div>
     </template>
     <button :disabled="busy" @click="emit('cancel')">{{ tr('Cancelar, não mudar nada', 'Cancel, change nothing') }}</button>
   </div>

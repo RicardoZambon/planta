@@ -272,7 +272,8 @@ export async function exportHome(home: Home, getPhoto: (id: string) => Promise<B
   const parts: string[] = []
   const missing: string[] = []
   for (const p of used) {
-    const blob = await getPhoto(p)
+    // One file that cannot be read must not stop the copy of the rest.
+    const blob = await getPhoto(p).catch(() => null)
     if (blob) parts.push(`${parts.length ? ',' : ''}${JSON.stringify(p)}:{"mime":${JSON.stringify(blob.type)},"data":"`, await toBase64(blob), '"}')
     else missing.push(p)
   }
