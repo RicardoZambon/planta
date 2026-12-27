@@ -22,7 +22,7 @@ const PATHS: Record<string, string> = {
   camera: 'M3 7h4l2-3h6l2 3h4v13H3zM12 9.5a4 4 0 100 8 4 4 0 000-8z', image: 'M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 5M15 8h.01',
   fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', walk: 'M13 3.5a1.5 1.5 0 100 3 1.5 1.5 0 000-3zM12 9l-2 6 3 2 1 5M10 15l-3 6M12 9l4 3M11 9l-4 3v3',
   lend: 'M3 13h5l4 3h5l4-4M3 20h7l9-3M12 4v8M9 9l3 3 3-3', copy: 'M8 8h12v12H8zM4 16V4h12', help: 'M12 3a9 9 0 100 18 9 9 0 000-18zM9.5 9.5a2.5 2.5 0 115 0c0 2-2.5 2-2.5 4M12 17h.01',
-  rotate: 'M20 12a8 8 0 11-3-6.2M20 3v4h-4', more: 'M5 12h.01M12 12h.01M19 12h.01', turn: 'M4 8h13l-3-3M20 16H7l3 3', check: 'M4 12l6 6L20 6',
+  rotate: 'M20 12a8 8 0 11-3-6.2M20 3v4h-4', more: 'M5 12h.01M12 12h.01M19 12h.01', turn: 'M4 8h13l-3-3M20 16H7l3 3', check: 'M4 12l6 6L20 6', care: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M9 15l2 2 4-4',
 }
 defineProps<{ name: string; size?: number }>()
 </script>

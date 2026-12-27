@@ -3,7 +3,7 @@ export interface Vec { x: number; y: number }
 export interface Vec3 extends Vec { z: number }
 
 export const FORMAT = 'planta'
-export const VERSION = 2
+export const VERSION = 3
 
 export type Side = 'L' | 'R'
 export type How = 'measured' | 'photo' | 'project' | 'guess'
@@ -160,6 +160,34 @@ export interface Thing {
   loans: Loan[]
 }
 
+/** What a care record belongs to. */
+export type CareTarget = { t: 'furniture' | 'thing' | 'room' | 'route' | 'point'; id: string }
+export interface CareTask {
+  id: string
+  name: string
+  /** Null for a task that is done only once. */
+  every: number | null
+  unit: 'day' | 'month' | 'year'
+  /** When it is due for the first time. After that, the last service counts. */
+  first: string
+}
+/** One service that was done. `task` is the id of the task that it completes. */
+export interface Service { id: string; date: string; task: string | null; text: string; files: string[] }
+/** Warranty, papers, tasks and services of one thing in the home. */
+export interface Care {
+  id: string
+  /** Null when the thing is gone. The record stays, with its papers. */
+  at: CareTarget | null
+  name: string
+  bought: string | null
+  warranty: string | null
+  tasks: CareTask[]
+  log: Service[]
+  files: string[]
+  note: string
+}
+
+/** A photo or a PDF. The data is stored apart. */
 export interface PhotoInfo { id: string; name: string; mime: string; w: number; h: number; added: string }
 
 export interface Home {
@@ -169,7 +197,12 @@ export interface Home {
   circuits: Circuit[]
   places: Place[]
   things: Thing[]
+  care: Care[]
   photos: PhotoInfo[]
+  /** The last change that each device made. Two copies are compared with it. */
+  seen: Record<string, number>
+  /** When it was last changed, for people to read. */
+  changed: string
 }
 
 export const inWall = (p: Spot): p is InWall => 'wall' in p
@@ -185,5 +218,5 @@ export function newFloor(name: string, level = 0): Floor {
 }
 
 export function newHome(name: string, floorName: string): Home {
-  return { id: uid(), name, floors: [newFloor(floorName)], circuits: [], places: [], things: [], photos: [] }
+  return { id: uid(), name, floors: [newFloor(floorName)], circuits: [], places: [], things: [], care: [], photos: [], seen: {}, changed: '' }
 }

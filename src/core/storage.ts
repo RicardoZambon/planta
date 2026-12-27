@@ -22,8 +22,13 @@ export interface HomeStorage {
   getPhoto(home: string, id: string): Promise<Blob | null>
   listPhotos(home: string): Promise<string[]>
   removePhotos(home: string, ids: string[]): Promise<void>
-  /** Saves a home with all its photos in one step, over any older copy. */
-  replace(home: Home, photos: Map<string, Blob>): Promise<number>
+  /** The size of each photo and PDF of a home, in bytes. */
+  sizes(home: string): Promise<Map<string, number>>
+  /**
+   * Saves a home with all its photos in one step, over any older copy.
+   * With `rev` it throws ConflictError when the saved copy is not that one. 0 means that there must be none.
+   */
+  replace(home: Home, photos: Map<string, Blob>, rev?: number): Promise<number>
 }
 
 interface Row { id: string; name: string; saved: string; rev: number; version: number; home: unknown }
@@ -52,7 +57,9 @@ export class MemoryStorage implements HomeStorage {
   async getPhoto(home: string, id: string) { return this.photos.get(photoKey(home, id)) ?? null }
   async listPhotos(home: string) { return [...this.photos.keys()].filter(k => k.startsWith(`${home}/`)).map(k => k.slice(home.length + 1)) }
   async removePhotos(home: string, ids: string[]) { for (const id of ids) this.photos.delete(photoKey(home, id)) }
-  async replace(home: Home, photos: Map<string, Blob>) {
+  async sizes(home: string) { return new Map([...this.photos].filter(([k]) => k.startsWith(`${home}/`)).map(([k, b]) => [k.slice(home.length + 1), b.size])) }
+  async replace(home: Home, photos: Map<string, Blob>, was?: number) {
+    if (was !== undefined && (this.rows.get(home.id)?.rev ?? 0) !== was) throw new ConflictError()
     const rev = (this.rows.get(home.id)?.rev ?? 0) + 1
     await this.remove(home.id)
     this.rows.set(home.id, row(home, rev))
@@ -121,11 +128,26 @@ export class BrowserStorage implements HomeStorage {
     for (const id of ids) t.objectStore('photos').delete(photoKey(home, id))
     await done(t)
   }
-  async replace(home: Home, photos: Map<string, Blob>) {
+  async sizes(home: string) {
+    const out = new Map<string, number>()
+    const r = this.db.transaction('photos').objectStore('photos').openCursor(range(home))
+    await new Promise<void>((ok, no) => {
+      r.onerror = () => no(r.error)
+      r.onsuccess = () => {
+        const c = r.result
+        if (!c) { ok(); return }
+        out.set(String(c.key).slice(home.length + 1), (c.value as Blob).size)
+        c.continue()
+      }
+    })
+    return out
+  }
+  async replace(home: Home, photos: Map<string, Blob>, was?: number) {
     const t = this.db.transaction(['homes', 'photos'], 'readwrite')
     const end = done(t)
     const homes = t.objectStore('homes'), store = t.objectStore('photos')
     const old = await ask(homes.get(home.id) as IDBRequest<Row | undefined>)
+    if (was !== undefined && (old?.rev ?? 0) !== was) { t.abort(); await end.catch(() => {}); throw new ConflictError() }
     const rev = (old?.rev ?? 0) + 1
     homes.put(row(home, rev))
     store.delete(range(home.id))

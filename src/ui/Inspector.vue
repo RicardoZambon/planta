@@ -9,6 +9,7 @@ import { dist, dist3 } from '../core/geometry'
 import { crossedOpenings, faceSpans, frameOf, resolveSpot, sToView, spanAt, viewToS } from '../core/walls'
 import { addPhoto, areaText, clashes, cm, commit, edit, faces, floor, floorsSorted, flyTo, goSpot, goWall, home, name, openParent, removeSelected, say, select, selected, setTool, tr, ui, wallTitle } from './app'
 import { FILLS, ROOM_FILLS } from './symbols'
+import CareLink from './CareLink.vue'
 import Icon from './Icon.vue'
 import NumField from './NumField.vue'
 import Photos from './Photos.vue'
@@ -165,6 +166,7 @@ function changeInside(edges: FaceEdge[], i: number, v: number) {
       <div class="row"><button class="grow" @click="edit(() => { const o = sel!.item as any; o.rot = (o.rot + 90) % 360 })">{{ tr('Girar', 'Turn') }}</button><button class="grow" @click="duplicate(sel.item)">{{ tr('Duplicar', 'Duplicate') }}</button><button class="grow" @click="flyTo({ t: 'furniture', id: sel.item.id })">3D</button></div>
       <button @click="ui.dialog = 'fit'">{{ tr('Cabe em outro cômodo?', 'Does it fit in another room?') }}</button>
       <div class="row"><button v-for="(c, i) in FILLS" :key="c" class="dot" :style="{ background: c }" :class="{ sel: sel.item.color % FILLS.length === i }" :aria-label="tr(`Cor ${i + 1}`, `Colour ${i + 1}`)" @click="edit(() => { (sel!.item as any).color = i })" /></div>
+      <CareLink :at="{ t: 'furniture', id: sel.item.id }" :name="name(furnitureKind(sel.item.kind))" />
       <Photos :ids="sel.item.photos" />
       <label><span>{{ tr('Observação', 'Note') }}</span><textarea :value="sel.item.note" @change="e => edit(() => { (sel!.item as any).note = val(e) })" @keydown.stop /></label>
     </template>
@@ -201,6 +203,7 @@ function changeInside(edges: FaceEdge[], i: number, v: number) {
         <button class="link" @click="ui.dialog = 'circuits'">{{ tr('Editar circuitos', 'Edit circuits') }}</button>
       </template>
       <SourceField :source="sel.item.source" />
+      <CareLink :at="{ t: sel.type, id: sel.item.id }" :name="title" />
       <Photos :ids="sel.item.photos" />
     </template>
 

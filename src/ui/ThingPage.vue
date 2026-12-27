@@ -2,8 +2,11 @@
 import { computed, ref } from 'vue'
 import type { Thing } from '../core/types'
 import { uid } from '../core/types'
+import { today } from '../core/care'
 import { openLoan, pathOf } from '../core/places'
 import { edit, flyTo, openParent, places, say, tr, ui } from './app'
+import CareLink from './CareLink.vue'
+import { dayText as date } from './dates'
 import Icon from './Icon.vue'
 import NumField from './NumField.vue'
 import Photos from './Photos.vue'
@@ -12,8 +15,6 @@ const steps = computed(() => pathOf(places.value, props.thing.at))
 const loan = computed(() => openLoan(props.thing))
 const to = ref('')
 const val = (e: Event) => (e.target as HTMLInputElement).value
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
-const date = (s: string) => { const [y, m, d] = s.split('-'); return d ? (ui.lang === 'pt' ? `${d}/${m}/${y}` : `${d}.${m}.${y}`) : s }
 function lend() { if (!to.value.trim()) return; const name = to.value.trim(); edit(() => props.thing.loans.push({ id: uid(), to: name, since: today(), back: null })); to.value = '' }
 function remove() { const id = props.thing.id; edit(h => { h.things = h.things.filter(t => t.id !== id) }); ui.thingId = null; say(tr('Coisa removida.', 'Thing removed.'), true) }
 </script>
@@ -30,6 +31,7 @@ function remove() { const id = props.thing.id; edit(h => { h.things = h.things.f
     <label><span>{{ tr('Etiquetas, separadas por vírgula', 'Tags, with commas between them') }}</span><input :value="thing.tags.join(', ')" @change="e => edit(() => { thing.tags = val(e).split(',').map(x => x.trim()).filter(Boolean) })" @keydown.stop /></label>
     <label><span>{{ tr('Observação', 'Note') }}</span><textarea :value="thing.note" @change="e => edit(() => { thing.note = val(e) })" @keydown.stop /></label>
     <Photos :ids="thing.photos" />
+    <CareLink :at="{ t: 'thing', id: thing.id }" :name="thing.name" />
     <section class="stack" style="gap: 8px">
       <h3>{{ tr('Empréstimo', 'Loan') }}</h3>
       <button v-if="loan" @click="edit(() => { loan!.back = today() })">{{ tr('Voltou para casa', 'It came back') }}</button>

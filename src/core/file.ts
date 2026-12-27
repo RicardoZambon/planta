@@ -1,5 +1,6 @@
-import type { Floor, Home, Parent, PhotoInfo, Source, Spot, Vec } from './types'
+import type { CareTarget, Floor, Home, Parent, PhotoInfo, Source, Spot, Vec } from './types'
 import { FORMAT, VERSION, inWall } from './types'
+import { isDay } from './care'
 import { LAYERS, POINTS } from './catalog'
 
 /** One file with the whole home. Photos are inside, as base64 text. */
@@ -44,6 +45,8 @@ const MIGRATIONS: Record<number, (home: Raw) => void> = {
       delete t.lentTo; delete t.lentSince
     }
   },
+  // Version 2 had no care records and no marks of the devices.
+  2: home => { home.care ??= []; home.seen ??= {}; home.changed ??= '' },
 }
 
 export function migrate(home: Raw, version: number): Raw {
@@ -82,6 +85,9 @@ const source = (v: unknown, w: string): Source =>
   isRaw(v) ? { how: one(v.how, ['measured', 'photo', 'project', 'guess'], `${w}.how`), note: text(v.note) } : bad(w)
 const parent = (v: unknown, w: string): Parent =>
   isRaw(v) ? { t: one(v.t, ['room', 'furniture', 'place'], w), id: id(v.id, w) } : bad(w)
+const day = (v: unknown, w: string): string => (isDay(v) ? v : bad(w))
+const target = (v: unknown, w: string): CareTarget =>
+  isRaw(v) ? { t: one(v.t, ['furniture', 'thing', 'room', 'route', 'point'], w), id: id(v.id, w) } : bad(w)
 const KINDS = LAYERS.map(l => l.kind)
 const POINT_KINDS = POINTS.map(p => p.kind)
 
@@ -135,6 +141,15 @@ export function readHome(raw: unknown, repair = false): Home {
       id: id(x.id, p), name: text(x.name), qty: num(x.qty, `${p}.qty`, 0), at: maybe(x.at, a => parent(a, `${p}.at`)), tags: strings(x.tags), note: text(x.note), photos: strings(x.photos),
       loans: list(x.loans, `${p}.loans`, (l, q) => ({ id: id(l.id, q), to: text(l.to), since: text(l.since), back: maybe(l.back, b => str(b, `${q}.back`)) })),
     })),
+    care: list(raw.care, 'care', (x, p) => ({
+      id: id(x.id, p), at: maybe(x.at, a => target(a, `${p}.at`)), name: text(x.name),
+      bought: maybe(x.bought, d => day(d, `${p}.bought`)), warranty: maybe(x.warranty, d => day(d, `${p}.warranty`)),
+      tasks: list(x.tasks, `${p}.tasks`, (t, q) => ({ id: id(t.id, q), name: text(t.name), every: maybe(t.every, n => num(n, `${q}.every`, 1, 10000)), unit: one(t.unit, ['day', 'month', 'year'], `${q}.unit`), first: day(t.first, `${q}.first`) })),
+      log: list(x.log, `${p}.log`, (s, q) => ({ id: id(s.id, q), date: day(s.date, `${q}.date`), task: maybe(s.task, t => id(t, q)), text: text(s.text), files: strings(s.files) })),
+      files: strings(x.files), note: text(x.note),
+    })),
+    seen: isRaw(raw.seen) ? Object.fromEntries(Object.entries(raw.seen).map(([k, v]) => [k, num(v, 'seen', 0, 1e15)])) : {},
+    changed: text(raw.changed),
     photos: list(raw.photos, 'photos', (x, p): PhotoInfo => ({ id: id(x.id, p), name: text(x.name), mime: str(x.mime, `${p}.mime`), w: num(x.w, `${p}.w`, 0), h: num(x.h, `${p}.h`, 0), added: text(x.added) })),
   }
   if (!home.floors.length) bad('floors')
@@ -161,6 +176,8 @@ export function clearLostLinks(home: Home): number {
     else for (const t of home.things) if (t.at && !known(t.at)) { t.at = null; n++ }
     n += size - home.places.length
   }
+  const all = new Set([...holders, ...home.things.map(t => `thing ${t.id}`), ...home.floors.flatMap(f => [...f.routes.map(r => `route ${r.id}`), ...f.points.map(p => `point ${p.id}`)])])
+  for (const c of home.care) if (c.at && !all.has(`${c.at.t} ${c.at.id}`)) { c.at = null; n++ }
   return n
 }
 
@@ -182,6 +199,9 @@ function checkLinks(home: Home): void {
   }
   const known = (p: Parent) => (p.t === 'place' ? places.has(p.id) : p.t === 'room' ? rooms.has(p.id) : furniture.has(p.id))
   for (const t of home.things) if (t.at && !known(t.at)) bad(`things ${t.id}`)
+  unique(home.care.map(c => c.id), 'care')
+  const thingIds = new Set(home.things.map(t => t.id)), lines = new Set(home.floors.flatMap(f => f.routes.map(r => r.id))), dots = new Set(home.floors.flatMap(f => f.points.map(p => p.id)))
+  for (const c of home.care) if (c.at && !{ thing: thingIds, room: rooms, furniture, route: lines, point: dots }[c.at.t].has(c.at.id)) bad(`care ${c.id}`)
   for (const p of home.places) {
     if (!known(p.parent)) bad(`places ${p.id}`)
     let at: Parent | undefined = p.parent
@@ -210,6 +230,7 @@ export function fromBase64(data: string, mime: string): Blob {
 /** The ids of the photos that the model uses. */
 export function usedPhotos(home: Home): Set<string> {
   const ids = [...home.places, ...home.things].flatMap(x => x.photos)
+  for (const c of home.care) ids.push(...c.files, ...c.log.flatMap(s => s.files))
   for (const f of home.floors) {
     ids.push(...[...f.walls, ...f.furniture, ...f.routes, ...f.points].flatMap(x => x.photos))
     if (f.image) ids.push(f.image.photo)
@@ -217,22 +238,23 @@ export function usedPhotos(home: Home): Set<string> {
   return new Set(ids)
 }
 
-export async function exportHome(home: Home, getPhoto: (id: string) => Promise<Blob | null>, now = new Date()): Promise<{ text: string; missing: string[] }> {
+export async function exportHome(home: Home, getPhoto: (id: string) => Promise<Blob | null>, now = new Date()): Promise<{ parts: string[]; missing: string[] }> {
   const used = usedPhotos(home)
-  const photos: PlantaFile['photos'] = {}
+  // Many short texts, because one text with all photos can be too long for the browser.
+  const parts: string[] = []
   const missing: string[] = []
   for (const p of used) {
     const blob = await getPhoto(p)
-    if (blob) photos[p] = { mime: blob.type, data: await toBase64(blob) }
+    if (blob) parts.push(`${parts.length ? ',' : ''}${JSON.stringify(p)}:{"mime":${JSON.stringify(blob.type)},"data":"`, await toBase64(blob), '"}')
     else missing.push(p)
   }
-  const file: PlantaFile = { format: FORMAT, version: VERSION, exportedAt: now.toISOString(), home: { ...home, photos: home.photos.filter(p => used.has(p.id)) }, photos }
-  return { text: JSON.stringify(file), missing }
+  const head: Omit<PlantaFile, 'photos'> = { format: FORMAT, version: VERSION, exportedAt: now.toISOString(), home: { ...home, photos: home.photos.filter(p => used.has(p.id)) } }
+  return { parts: [JSON.stringify(head).slice(0, -1), ',"photos":{', ...parts, '}}'], missing }
 }
 
-const IMAGE = /^image\/(jpeg|png|webp|gif|avif)$/
+const IMAGE = /^(image\/(jpeg|png|webp|gif|avif)|application\/pdf)$/
 
-export function importHome(content: string): { home: Home; photos: Map<string, Blob>; from: number } {
+export function importHome(content: string): { home: Home; photos: Map<string, Blob>; from: number; exported: string } {
   let raw: unknown
   try { raw = JSON.parse(content) } catch { throw new FileError('not-json') }
   if (!isRaw(raw) || raw.format !== FORMAT || !isRaw(raw.home)) throw new FileError('not-planta')
@@ -242,5 +264,5 @@ export function importHome(content: string): { home: Home; photos: Map<string, B
     if (!isRaw(v) || typeof v.data !== 'string' || !IMAGE.test(text(v.mime))) bad(`photos ${key}`)
     try { photos.set(key, fromBase64((v as { data: string }).data, text((v as Raw).mime))) } catch { bad(`photos ${key}`) }
   }
-  return { home, photos, from: raw.version as number }
+  return { home, photos, from: raw.version as number, exported: text(raw.exportedAt) }
 }

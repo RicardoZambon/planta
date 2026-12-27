@@ -1,11 +1,12 @@
-import type { Furniture, Home, How, InWall, OpeningKind, Parent, PlaceKind, PointKind, RouteKind, Side, Spot } from './types'
+import { addDays, addMonths, newCare, today, type Day } from './care'
+import type { Care, CareTarget, CareTask, Furniture, Home, How, InWall, OpeningKind, Parent, PlaceKind, PointKind, RouteKind, Side, Spot } from './types'
 import { newFloor, newHome, uid } from './types'
 import { furnitureKind, layerOf, pointStyle } from './catalog'
 import { addRoomRect, routeStep } from './edit'
 import { sideOf, toWall, frameOf, wallNear } from './walls'
 
 /** An invented home. It shows every feature and belongs to nobody. */
-export function demoHome(lang: 'pt' | 'en'): Home {
+export function demoHome(lang: 'pt' | 'en', now: Day = today()): Home {
   const t = (pt: string, en: string) => (lang === 'pt' ? pt : en)
   const home = newHome(t('Casa de exemplo', 'Example home'), t('Térreo', 'Ground floor'))
   const g = home.floors[0]
@@ -184,5 +185,16 @@ export function demoHome(lang: 'pt' | 'en'): Home {
   for (let i = 1; i <= 4; i++) place('shelf', t(`Prateleira ${i}`, `Shelf ${i}`), inside(book)); thing(t('Jogos de tabuleiro', 'Board games'), inside(book), [], 5); thing(t('Controle do videogame', 'Game controller'), inside(rack), [], 2)
   const pasta = place('shelf', t('Prateleira das pastas', 'Folder shelf'), inside(files)); place('shelf', t('Prateleira dos livros', 'Book shelf'), inside(files)); thing(t('Manual da geladeira', 'Fridge manual'), pasta, [doc]); thing(t('Notas fiscais', 'Receipts'), pasta, [doc])
   thing(t('Grampeador', 'Stapler'), place('drawer', t('Gaveta da escrivaninha', 'Desk drawer'), inside(desk), 0, 20)); thing(t('Chave reserva', 'Spare key'), null)
+
+  // --- Care: the dates move with the day, so that the example always shows something late and something soon. ---
+  const care = (at: CareTarget, name: string, more: Partial<Care>) => { const c = { ...newCare(at, name), ...more }; home.care.push(c); return c }
+  const task = (name: string, every: number, first: Day): CareTask => ({ id: uid(), name, every, unit: 'month', first })
+  const clean = task(t('Limpar o ar-condicionado', 'Clean the air conditioner'), 6, addMonths(now, -12))
+  care({ t: 'point', id: g.points.find(p => p.kind === 'acPoint')!.id }, t('Ar-condicionado do quarto', 'Bedroom air conditioner'), {
+    bought: addMonths(now, -20), warranty: addMonths(now, 4), tasks: [clean],
+    log: [{ id: uid(), date: addDays(addMonths(now, -6), -4), task: clean.id, text: t('Limpeza com técnico', 'Cleaned by a technician'), files: [] }],
+  })
+  const fridge = g.furniture.find(f => f.kind === 'fridge')
+  if (fridge) care({ t: 'furniture', id: fridge.id }, fridge.name, { bought: addMonths(now, -10), warranty: addMonths(now, 2), tasks: [task(t('Trocar o filtro de água', 'Change the water filter'), 6, addDays(now, 12))] })
   return home
 }

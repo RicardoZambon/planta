@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { acceptFile, createHome, problemText, readFile, setLang, tr, ui } from './app'
+import { createHome, offerFile, problemText, setLang, tr, ui } from './app'
 import Icon from './Icon.vue'
 import Tape from './Tape.vue'
 const problem = ref('')
@@ -8,7 +8,7 @@ const begin = async (k: 'empty' | 'demo') => { await createHome(k); ui.ready = t
 async function load(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0]
   if (!f) return
-  try { await acceptFile(readFile(await f.text()), false) } catch (x) { problem.value = problemText(x) }
+  try { await offerFile(f) } catch (x) { problem.value = problemText(x) }
 }
 </script>
 <template>
@@ -26,7 +26,7 @@ async function load(e: Event) {
       <p class="lead">{{ tr('Desenhe sua casa, anote o que passa dentro das paredes e ache cada coisa guardada.', 'Draw your home, record what is inside the walls, and find every thing you keep.') }}</p>
       <button class="main" @click="begin('empty')">{{ tr('Começar minha casa', 'Start my home') }}</button>
       <button @click="begin('demo')">{{ tr('Ver a casa de exemplo', 'See the example home') }}</button>
-      <label class="file"><Icon name="image" />{{ tr('Abrir um arquivo exportado', 'Open an exported file') }}<input type="file" accept=".json,application/json" @change="load" /></label>
+      <label class="file"><Icon name="image" />{{ tr('Abrir um arquivo exportado', 'Open an exported file') }}<input type="file" accept=".json,.txt,application/json,text/plain" @change="load" /></label>
       <p v-if="problem" class="bad">{{ problem }}</p>
       <p class="small muted">{{ tr('Tudo fica neste aparelho. O Planta não envia nada para a internet. Exporte a casa de vez em quando, para ter uma cópia.', 'Everything stays on this device. Planta sends nothing to the internet. Export the home from time to time, to have a copy.') }}</p>
       <button class="link" @click="setLang(ui.lang === 'pt' ? 'en' : 'pt')">{{ ui.lang === 'pt' ? 'English' : 'Português' }}</button>

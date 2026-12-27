@@ -8,6 +8,7 @@ import { searchHome } from '../core/search'
 import { deletePlace, edit, floorsSorted, flyTo, home, name, openParent, places, select, tr, ui } from './app'
 import { dropped } from './move'
 import { FILLS, planSymbol } from './symbols'
+import CareLink from './CareLink.vue'
 import FurnitureFront from './FurnitureFront.vue'
 import Icon from './Icon.vue'
 import MovePicker from './MovePicker.vue'
@@ -125,6 +126,8 @@ watch(() => furniture.value?.id, id => { divide.value = !!id && !kids.value.leng
           <ThingRow v-for="t in here" :key="t.id" :thing="t" />
           <form class="row add" @submit.prevent="add"><input v-model="fresh" :placeholder="tr('Guardar aqui: nome da coisa', 'Store here: name of the thing')" :aria-label="tr('Nome da coisa nova', 'Name of the new thing')" @keydown.stop /><button class="main" :disabled="!fresh.trim()">{{ tr('Guardar', 'Store') }}</button></form>
         </div>
+
+        <CareLink v-if="furniture" :at="{ t: 'furniture', id: furniture.id }" :name="furniture.name" />
 
         <details :key="furniture?.id ?? place?.id" :open="divide"><summary>{{ furniture ? tr('Dividir por dentro', 'Divide the inside') : tr('Criar um lugar aqui dentro', 'Make a place in here') }}</summary>
           <div class="row wrap" style="padding-top: 8px"><button v-for="k in PLACE_KINDS.filter(k => furniture || k.kind === 'box' || ((k.kind === 'drawer' || k.kind === 'shelf') && !room))" :key="k.kind" @click="addPlace(k.kind)">+ {{ name(k) }}</button></div></details>

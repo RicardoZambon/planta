@@ -1,8 +1,10 @@
 import { computed, reactive, ref, shallowRef, toRaw } from 'vue'
-import type { Floor, Furniture, Home, How, InWall, Opening, Parent, Point, PointKind, Room, Route, RouteKind, Side, Vec, Wall } from '../core/types'
+import type { Care, CareTarget, Floor, Furniture, Home, How, InWall, Opening, Parent, Point, PointKind, Room, Route, RouteKind, Side, Vec, Wall } from '../core/types'
 import { inWall, newFloor, newHome, uid } from '../core/types'
 import { LAYERS } from '../core/catalog'
 import { demoHome } from '../core/demo'
+import { calendarFile, lateCount, newCare, targetName, today } from '../core/care'
+import { differences, relation, type Difference, type Relation } from '../core/compare'
 import { removeFurniture, removePlaces, removeRoom, removeWall } from '../core/edit'
 import { FileError, clearLostLinks, exportHome, importHome, usedPhotos } from '../core/file'
 import { allClashes } from '../core/fit'
@@ -13,7 +15,7 @@ import { BrowserStorage, ConflictError, MemoryStorage, type HomeInfo, type HomeS
 import { faceSpans, frameOf, sideOf, toWall, wallNear } from '../core/walls'
 import { formatArea, formatLength, formatNumber } from '../core/units'
 
-export type View = 'plan' | 'space' | 'wall' | 'things'
+export type View = 'plan' | 'space' | 'wall' | 'things' | 'care'
 export type Tool = 'select' | 'room' | 'wall' | 'opening' | 'furniture' | 'point' | 'route' | 'measure' | 'scale' | 'drill'
 export type Selection = { type: 'wall' | 'opening' | 'room' | 'furniture' | 'route' | 'point' | 'image'; id: string } | null
 export type SaveState = 'saved' | 'saving' | 'error' | 'conflict' | 'memory'
@@ -60,12 +62,13 @@ export const ui = reactive({
   thingId: null as string | null,
   moving: null as { type: 'thing' | 'place'; id: string } | null,
   lent: false,
+  careId: null as string | null,
   /** Asks the 3D view to go to a place. */
   fly: null as { target: Parent; thing: string | null; at: number } | null,
   save: 'saved' as SaveState,
   toast: null as { text: string; undo: boolean; at: number } | null,
   photo: null as { ids: string[]; at: number } | null,
-  dialog: null as 'homes' | 'fit' | 'circuits' | 'help' | 'floors' | null,
+  dialog: null as 'homes' | 'fit' | 'circuits' | 'help' | 'floors' | 'import' | null,
   phone: false,
 })
 
@@ -82,6 +85,7 @@ export const floor = computed<Floor>(() => doc.home.floors.find(f => f.id === ui
 export const faces = computed(() => namedFaces(floor.value))
 export const places = computed(() => indexPlaces(doc.home))
 export const clashes = computed(() => allClashes(floor.value))
+export const late = computed(() => lateCount(doc.home, today()))
 export const floorsSorted = computed(() => [...doc.home.floors].sort((a, b) => a.level - b.level))
 /** Grows with each change, also during a drag. The 3D view listens to it. */
 export const touched = ref(0)
@@ -121,6 +125,7 @@ function dropLost() {
   if (o && !(o.t === 'place' ? has(h.places, o.id) : h.floors.some(f => has(o.t === 'room' ? f.rooms : f.furniture, o.id)))) ui.open = null
   if (ui.moving && !has(ui.moving.type === 'thing' ? h.things : h.places, ui.moving.id)) ui.moving = null
   if (ui.thingId && !has(h.things, ui.thingId)) ui.thingId = null
+  if (ui.careId && !has(h.care, ui.careId)) ui.careId = null
 }
 
 function show(h: Home | null) {
@@ -142,8 +147,26 @@ let timer = 0
 let queue: Promise<unknown> = Promise.resolve()
 /** Counts the changes. A save that ends after a newer change must not say "saved". */
 let changes = 0
+
+// Each device puts its own mark on a home with each change. The marks tell which of two copies is newer.
+// They stay out of the undo list, because going back is a change too.
+let device = read('planta.device') ?? newDevice(true)
+let mark: Pick<Home, 'seen' | 'changed'> = { seen: {}, changed: '' }
+let savedSeen: Home['seen'] = {}
+function newDevice(keep: boolean): string {
+  const id = uid()
+  if (keep) write('planta.device', id)
+  return id
+}
+function touch() {
+  mark = { seen: { ...mark.seen, [device]: Math.max(Date.now(), (mark.seen[device] ?? 0) + 1) }, changed: new Date().toISOString() }
+}
+/** A full copy of the open home, with its marks. */
+const snapshot = (): Home => ({ ...(JSON.parse(JSON.stringify(raw())) as Home), seen: { ...mark.seen }, changed: mark.changed })
+
 function saveSoon() {
   changes++
+  touch()
   if (ui.save === 'conflict') return
   if (ui.save !== 'memory') ui.save = 'saving'
   clearTimeout(timer)
@@ -152,15 +175,18 @@ function saveSoon() {
 export function saveNow(): Promise<unknown> {
   clearTimeout(timer)
   if (ui.save === 'conflict') return queue
-  const copy = JSON.parse(JSON.stringify(raw())) as Home
+  const copy = snapshot()
   const mine = changes
   queue = queue.then(async () => {
     if (copy.id !== doc.home.id) return
     try {
       rev = await storage.save(copy, rev)
+      savedSeen = copy.seen
       if (mine === changes && (ui.save === 'saving' || ui.save === 'error')) ui.save = 'saved'
     } catch (e) {
       ui.save = e instanceof ConflictError ? 'conflict' : 'error'
+      // Two tabs of one device went apart. This one goes on as another device, so that no copy looks newer by mistake.
+      if (ui.save === 'conflict') { device = newDevice(false); mark = { ...mark, seen: { ...savedSeen } }; touch() }
     }
   })
   return queue
@@ -173,7 +199,9 @@ export const refreshHomes = async () => { homes.value = await storage.list() }
 function begin(h: Home, revision: number) {
   rev = revision
   log = new History(h)
-  Object.assign(ui, { sel: null, floorId: ([...h.floors].sort((a, b) => Math.abs(a.level) - Math.abs(b.level))[0]).id, open: null, thingId: null, moving: null, wallId: '', drill: null, routeId: null, query: '', tool: 'select', circuit: null, lent: false })
+  mark = { seen: h.seen, changed: h.changed }
+  savedSeen = h.seen
+  Object.assign(ui, { sel: null, floorId: ([...h.floors].sort((a, b) => Math.abs(a.level) - Math.abs(b.level))[0]).id, open: null, thingId: null, moving: null, wallId: '', drill: null, routeId: null, query: '', tool: 'select', circuit: null, lent: false, careId: null })
   if (ui.save !== 'memory') ui.save = 'saved'
   show(h)
   write('planta.last', h.id)
@@ -190,6 +218,7 @@ export async function createHome(kind: 'empty' | 'demo', title = ''): Promise<bo
   if (!(await canLeave())) return false
   const h = kind === 'demo' ? demoHome(ui.lang) : newHome(title || tr('Minha casa', 'My home'), tr('Térreo', 'Ground floor'))
   begin(h, 0)
+  touch()
   await saveNow()
   await refreshHomes()
   return true
@@ -240,30 +269,104 @@ export function photoUrl(id: string): string {
   }
   return ''
 }
+
+/** The largest home. Its file still opens on a phone. */
+export const HOME_LIMIT = 200e6
+/** From here on the app asks the person to free space. */
+export const HOME_WARN = 0.6 * HOME_LIMIT
+const PDF_LIMIT = 20e6
+export const megabytes = (n: number) => `${formatNumber(n < 1e7 ? Math.ceil(n / 1e5) / 10 : Math.round(n / 1e6), ui.lang)} MB`
+
+/** Bytes in use: photos and PDFs of this home, files that nothing uses now, and the space of the browser. */
+export const space = reactive({ photos: 0, pdfs: 0, unused: 0, total: 0, browser: 0, quota: 0, kept: false })
+export async function refreshSpace(): Promise<void> {
+  const h = raw(), used = usedPhotos(h), kind = new Map(h.photos.map(p => [p.id, p.mime]))
+  const sizes = await storage.sizes(h.id).catch(() => new Map<string, number>())
+  const now = { photos: 0, pdfs: 0, unused: 0, total: 0 }
+  for (const [id, n] of sizes) { now.total += n; now[!used.has(id) ? 'unused' : kind.get(id) === PDF ? 'pdfs' : 'photos'] += n }
+  const all = await navigator.storage?.estimate?.().catch(() => null)
+  Object.assign(space, now, { browser: all?.usage ?? 0, quota: all?.quota ?? 0, kept: (await navigator.storage?.persisted?.().catch(() => false)) ?? false })
+}
+export const spaceLow = computed(() => space.total > HOME_WARN || (space.quota > 0 && space.browser > 0.8 * space.quota))
+/** Deletes the files that nothing uses. The undo list goes away, because it could need them. */
+export async function freeSpace(): Promise<void> {
+  await saveNow()
+  if (ui.save === 'error' || ui.save === 'conflict') { say(tr('Resolva primeiro o problema para salvar.', 'First solve the problem with saving.')); return }
+  const h = raw(), used = usedPhotos(h)
+  await storage.removePhotos(h.id, (await storage.listPhotos(h.id)).filter(id => !used.has(id)))
+  log = new History(h); steps.value++
+  await refreshSpace()
+}
+
+const PDF = 'application/pdf'
+export const isPdf = (id: string) => doc.home.photos.find(p => p.id === id)?.mime === PDF
+export const fileName = (id: string) => doc.home.photos.find(p => p.id === id)?.name || tr('Documento', 'Document')
+
 /** Makes the photo smaller and removes hidden data, such as the place where it was taken. */
+async function shrink(file: Blob, max: number): Promise<{ blob: Blob; w: number; h: number }> {
+  const bmp = await createImageBitmap(file)
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height))
+  const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k))
+  const canvas = document.createElement('canvas')
+  canvas.width = w; canvas.height = h
+  const g = canvas.getContext('2d')!
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h)
+  g.imageSmoothingQuality = 'high'
+  g.drawImage(bmp, 0, 0, w, h)
+  bmp.close()
+  let blob: Blob | null = null
+  for (const q of [0.84, 0.72, 0.6]) {
+    blob = await new Promise<Blob | null>(ok => canvas.toBlob(ok, 'image/jpeg', q))
+    if (blob && blob.size < 7e5) break
+  }
+  if (!blob) throw new Error('no image')
+  return { blob, w, h }
+}
+/** Stores a photo or a PDF. It returns null, and says why, when it cannot. */
 export async function addPhoto(file: Blob & { name?: string }, max = 1600): Promise<{ id: string; w: number; h: number } | null> {
+  const pdf = file.type === PDF || /\.pdf$/i.test(file.name ?? '')
+  let data: { blob: Blob; w: number; h: number }
   try {
-    const bmp = await createImageBitmap(file)
-    const k = Math.min(1, max / Math.max(bmp.width, bmp.height))
-    const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k))
-    const canvas = document.createElement('canvas')
-    canvas.width = w; canvas.height = h
-    const g = canvas.getContext('2d')!
-    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h)
-    g.imageSmoothingQuality = 'high'
-    g.drawImage(bmp, 0, 0, w, h)
-    bmp.close()
-    const blob = await new Promise<Blob | null>(ok => canvas.toBlob(ok, 'image/jpeg', 0.84))
-    if (!blob) throw new Error('no image')
+    if (pdf) {
+      if ((await file.slice(0, 5).text()) !== '%PDF-') throw new Error('not a PDF')
+      if (file.size > PDF_LIMIT) { say(tr(`Este PDF tem ${megabytes(file.size)}. O limite é ${megabytes(PDF_LIMIT)}. Guarde só as páginas que importam, ou uma foto delas.`, `This PDF has ${megabytes(file.size)}. The limit is ${megabytes(PDF_LIMIT)}. Keep only the pages that matter, or a photo of them.`)); return null }
+      data = { blob: new Blob([file], { type: PDF }), w: 0, h: 0 }
+    } else data = await shrink(file, max)
+  } catch {
+    say(pdf ? tr('Não consegui abrir este PDF.', 'This PDF did not open.') : tr('Não consegui abrir esta imagem. Tente uma foto JPG ou PNG.', 'This picture did not open. Try a JPG or PNG photo.'))
+    return null
+  }
+  const { blob, w, h } = data, home = doc.home.id
+  try {
+    await refreshSpace()
+    if (space.total + blob.size > HOME_LIMIT) {
+      say(tr(`Não guardei. Os arquivos desta casa já usam ${megabytes(space.total)} de ${megabytes(HOME_LIMIT)}. Remova alguns.`, `Not stored. The files of this home already use ${megabytes(space.total)} of ${megabytes(HOME_LIMIT)}. Remove some.`))
+      return null
+    }
     const id = uid()
-    await storage.putPhoto(doc.home.id, id, blob)
+    await storage.putPhoto(home, id, blob)
+    if (doc.home.id !== home) return null
     doc.home.photos.push({ id, name: file.name ?? '', mime: blob.type, w, h, added: new Date().toISOString() })
+    space.total += blob.size
+    if (spaceLow.value) say(tr(`Guardado. Atenção: o espaço está acabando. Esta casa usa ${megabytes(space.total)} de ${megabytes(HOME_LIMIT)}.`, `Stored. Note: space is running out. This home uses ${megabytes(space.total)} of ${megabytes(HOME_LIMIT)}.`))
     return { id, w, h }
   } catch {
-    say(tr('Não consegui abrir esta imagem. Tente uma foto JPG ou PNG.', 'This picture did not open. Try a JPG or PNG photo.'))
+    say(tr('Não guardei o arquivo. O navegador não tem mais espaço. Exporte a casa e libere espaço no aparelho.', 'The file was not stored. The browser has no more space. Export the home and free some space on the device.'))
     return null
   }
 }
+export async function savePdf(id: string) {
+  const b = await storage.getPhoto(doc.home.id, id)
+  if (!b) { say(tr('O arquivo não está neste aparelho.', 'The file is not on this device.')); return }
+  saveAs(b, fileName(id).replace(/(\.pdf)?$/i, '.pdf'))
+}
+function saveAs(b: Blob, name: string) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(b); a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+}
+
 /**
  * Deletes photos that the home has not used for a week.
  * The time starts when they are first seen without use, because another tab can still undo to them.
@@ -290,34 +393,104 @@ export function problemText(e: unknown): string {
     broken: tr(`O arquivo está danificado (${e.where}). Nada foi alterado.`, `The file is damaged (${e.where}). Nothing was changed.`),
   }[e.problem]
 }
-export async function exportFile(): Promise<{ name: string; text: string } | null> {
-  const id = doc.home.id
-  const { text, missing } = await exportHome(JSON.parse(JSON.stringify(raw())) as Home, p => storage.getPhoto(id, p))
-  if (missing.length) say(tr(`${missing.length} foto(s) não foram encontradas e ficaram fora do arquivo.`, `${missing.length} photo(s) were not found and are not in the file.`))
-  const slug = doc.home.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '-').toLowerCase() || 'casa'
-  return { name: `${slug}-${new Date().toISOString().slice(0, 10)}.planta.json`, text }
+export async function exportFile(): Promise<{ name: string; blob: Blob }> {
+  const h = snapshot()
+  const { parts, missing } = await exportHome(h, p => storage.getPhoto(h.id, p))
+  if (missing.length) say(tr(`${missing.length} foto(s) ou PDF(s) não foram encontrados e ficaram fora do arquivo.`, `${missing.length} photo(s) or PDF(s) were not found and are not in the file.`))
+  return { name: `${slug()}-${today()}.planta.json`, blob: new Blob(parts, { type: 'application/json' }) }
 }
-export async function download() {
+const slug = () => doc.home.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '-').toLowerCase() || 'casa'
+export async function download() { const f = await exportFile(); saveAs(f.blob, f.name) }
+
+/** Phones only share known kinds of files, and JSON is not one of them. The same text goes out as a .txt file. */
+const asText = (b: Blob[], name: string) => new File(b, name.replace(/\.json$/, '.txt'), { type: 'text/plain' })
+export const canShare = (() => { try { return navigator.canShare?.({ files: [asText([new Blob(['x'])], 'x.json')] }) ?? false } catch { return false } })()
+export async function share() {
   const f = await exportFile()
-  if (!f) return
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([f.text], { type: 'application/json' }))
-  a.download = f.name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+  try { await navigator.share({ files: [asText([f.blob], f.name)], title: doc.home.name }) } catch (e) {
+    // The browser forgets the tap when a large file takes long. Then the normal download still works.
+    if ((e as Error).name !== 'AbortError') saveAs(f.blob, f.name)
+  }
 }
-export function readFile(text: string) { return importHome(text) }
-export async function acceptFile(data: ReturnType<typeof importHome>, copy: boolean): Promise<boolean> {
-  if (!(await canLeave())) return false
+
+export function saveCalendar() {
+  const text = calendarFile(doc.home, today(), { warranty: tr('Fim da garantia', 'End of warranty'), late: tr('Venceu em', 'It was due on') })
+  saveAs(new Blob([text], { type: 'text/calendar' }), `${slug()}-prazos.ics`)
+}
+
+export interface Offer {
+  data: ReturnType<typeof importHome>
+  /** 'unreadable': a copy is here, but this version of the app cannot read it. */
+  relation: Relation | 'unreadable'
+  here: { changed: string; name: string } | null
+  diff: Difference[]
+  /** The saved copy that was compared. It must still be the same when the file takes its place. */
+  rev: number | undefined
+}
+export const offer = shallowRef<Offer | null>(null)
+
+/** Reads a file. A new home opens at once. For a home that is already here, the person sees the differences first. */
+export async function offerFile(file: Blob): Promise<void> {
+  const data = importHome(await file.text()), id = data.home.id
+  const open = ui.ready && doc.home.id === id
+  if (open) await saveNow()
+  let found: Awaited<ReturnType<HomeStorage['load']>>
+  try { found = await storage.load(id) } catch {
+    offer.value = { data, relation: 'unreadable', here: null, diff: [], rev: undefined }
+    ui.dialog = 'import'
+    return
+  }
+  if (!found) { await acceptFile(data, false, 0); return }
+  // After a conflict the saved copy is the one that the file would replace.
+  const here = open && ui.save !== 'conflict' ? snapshot() : found.home
+  const r = relation(here, data.home)
+  if (r === 'same') {
+    // The same home, but photos can be missing on one side.
+    const have = new Set(await storage.listPhotos(id))
+    for (const [k, b] of data.photos) if (!have.has(k)) { await storage.putPhoto(id, k, b); forgetPhoto(`${id}/${k}`) }
+    if (!open) await switchHome(id)
+    ui.ready = true; ui.dialog = null
+    say(tr('O arquivo é igual à casa que está aqui. Nada mudou.', 'The file is the same as the home that is here. Nothing changed.'))
+    return
+  }
+  offer.value = { data, relation: r, here: { changed: here.changed, name: here.name }, diff: differences(here, data.home), rev: found.rev }
+  ui.dialog = 'import'
+}
+const forgetPhoto = (key: string) => { const u = urls.get(key); if (u) URL.revokeObjectURL(u); urls.delete(key); asked.delete(key) }
+
+/** Puts the home of a file in the storage and opens it. */
+export async function acceptFile(data: ReturnType<typeof importHome>, copy: boolean, was?: number): Promise<boolean> {
+  // The home that the file replaces does not need another save.
+  if (!(ui.ready && doc.home.id === data.home.id && !copy) && !(await canLeave())) return false
   await queue
   const h = data.home
   if (copy) { h.id = uid(); h.name = `${h.name} (${tr('cópia', 'copy')})` }
-  const r = await storage.replace(h, data.photos)
-  for (const k of [...urls.keys()]) if (k.startsWith(`${h.id}/`)) { URL.revokeObjectURL(urls.get(k)!); urls.delete(k); asked.delete(k) }
+  let r: number
+  try { r = await storage.replace(h, data.photos, copy ? 0 : was) } catch (e) {
+    say(e instanceof ConflictError ? tr('A casa daqui mudou agora há pouco. Abra o arquivo de novo para comparar.', 'The home here changed a moment ago. Open the file again to compare.')
+      : tr('Não consegui guardar. O navegador pode estar sem espaço. A casa que está aqui não mudou.', 'It was not stored. The browser may have no space. The home that is here did not change.'))
+    return false
+  }
+  // Changes that were left behind can still be on another device. A new mark keeps later changes apart from them.
+  if (offer.value && offer.value.relation !== 'fileNewer') device = newDevice(true)
+  offer.value = null
+  for (const k of [...urls.keys()]) if (k.startsWith(`${h.id}/`)) forgetPhoto(k)
   await refreshHomes()
   begin(h, r)
-  ui.ready = true
+  ui.ready = true; ui.dialog = null
+  say(tr(`Casa aberta: ${h.things.length} coisas, ${data.photos.size} fotos e PDFs.`, `Home opened: ${h.things.length} things, ${data.photos.size} photos and PDFs.`))
   return true
+}
+
+// --- Care ---
+
+export const careOf = (at: CareTarget): Care | null => doc.home.care.find(c => c.at?.t === at.t && c.at.id === at.id) ?? null
+export function openCare(id: string | null) { ui.careId = id; ui.view = 'care'; ui.sheet = false; ui.tool = 'select' }
+/** Opens the record of a thing. It makes one when there is none. */
+export function careFor(at: CareTarget, fallback = '') {
+  let c = careOf(at)
+  if (!c) { c = newCare({ ...at }, targetName(doc.home, at) || fallback); const made = c; edit(h => h.care.push(made)) }
+  openCare(c.id)
 }
 
 // --- Selection ---

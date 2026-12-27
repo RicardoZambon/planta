@@ -5,39 +5,33 @@ import { uid } from '../core/types'
 import { FURNITURE, furnitureKind } from '../core/catalog'
 import { removeCircuit, removeFloor } from '../core/edit'
 import { fitInRoom, type FitReport } from '../core/fit'
-import { acceptFile, addFloor, cm, createHome, deleteHome, download, edit, faces, floor, floorsSorted, home, homes, name, problemText, readFile, refreshHomes, say, select, selected, setLang, switchHome, tr, ui } from './app'
+import { HOME_LIMIT, addFloor, canShare, cm, createHome, deleteHome, download, edit, faces, floor, floorsSorted, freeSpace, home, homes, megabytes, name, offer, offerFile, problemText, refreshHomes, refreshSpace, say, select, selected, setLang, share, space, spaceLow, switchHome, tr, ui } from './app'
+import { installer, worksOffline } from './offline'
 import Icon from './Icon.vue'
+import ImportReview from './ImportReview.vue'
 import NumField from './NumField.vue'
 
 const box = ref<HTMLDialogElement>()
 watch(() => ui.dialog, async d => {
   await nextTick()
   if (d && !box.value?.open) box.value?.showModal()
-  if (d === 'homes') { sure.value = ''; pending.value = null; void refreshHomes() }
+  if (d === 'homes') { sure.value = ''; void refreshHomes(); void refreshSpace() }
   if (d === 'fit') startFit()
 })
-const close = () => { ui.dialog = null }
+const close = () => { ui.dialog = null; offer.value = null }
 const val = (e: Event) => (e.target as HTMLInputElement).value
 
 // Homes
 const sure = ref('')
-const pending = ref<ReturnType<typeof readFile> | null>(null)
 async function load(e: Event) {
   const input = e.target as HTMLInputElement, f = input.files?.[0]
   if (!f) return
-  try {
-    const data = readFile(await f.text())
-    if (homes.value.some(h => h.id === data.home.id)) pending.value = data
-    else await accept(data, false)
-  } catch (x) { say(problemText(x)) }
+  try { await offerFile(f) } catch (x) { say(problemText(x)) }
   input.value = ''
 }
-async function accept(data: ReturnType<typeof readFile>, copy: boolean) {
-  if (!(await acceptFile(data, copy))) return
-  pending.value = null
-  close()
-  say(tr(`Casa aberta: ${home.value.things.length} coisas, ${data.photos.size} fotos.`, `Home opened: ${home.value.things.length} things, ${data.photos.size} photos.`))
-}
+const version = __APP_VERSION__
+const apple = /iPhone|iPad/.test(navigator.userAgent)
+const install = async () => { await installer.value?.prompt(); installer.value = null }
 const make = async (k: 'empty' | 'demo') => { if (!(await createHome(k))) return; close(); ui.view = 'plan'; if (k === 'empty') ui.tool = 'room' }
 
 // Does it fit?
@@ -87,10 +81,15 @@ const dropFloor = () => { edit(h => removeFloor(h, floor.value.id)); ui.floorId 
       <template v-if="ui.dialog === 'homes'">
         <header class="row"><h2 class="grow">{{ tr('Sua casa', 'Your home') }}</h2><button class="bare" :aria-label="tr('Fechar', 'Close')" @click="close"><Icon name="close" /></button></header>
         <label><span>{{ tr('Nome', 'Name') }}</span><input :value="home.name" @change="e => edit(h => { h.name = val(e) })" /></label>
-        <div class="row wrap"><button class="main grow" @click="download">{{ tr('Exportar em um arquivo', 'Export to one file') }}</button>
-          <label class="file grow">{{ tr('Importar arquivo', 'Import a file') }}<input type="file" accept=".json,application/json" @change="load" /></label></div>
-        <p class="small muted">{{ tr('O arquivo leva tudo, inclusive as fotos. Guarde uma cópia fora deste aparelho.', 'The file holds everything, photos included. Keep a copy outside this device.') }}</p>
-        <div v-if="pending" class="warn stack"><p>{{ tr(`“${pending.home.name}” já existe aqui. O que fazer?`, `“${pending.home.name}” is already here. What do you want?`) }}</p><div class="row wrap"><button @click="accept(pending, false)">{{ tr('Substituir a que está aqui', 'Replace the one here') }}</button><button @click="accept(pending, true)">{{ tr('Guardar as duas', 'Keep both') }}</button></div></div>
+        <h3>{{ tr('Levar para outro aparelho, ou guardar uma cópia', 'Take it to another device, or keep a copy') }}</h3>
+        <div class="row wrap"><button v-if="canShare" class="main grow" @click="share">{{ tr('Enviar o arquivo', 'Send the file') }}</button><button class="grow" :class="{ main: !canShare }" @click="download">{{ tr('Exportar em um arquivo', 'Export to one file') }}</button>
+          <label class="file grow">{{ tr('Abrir um arquivo', 'Open a file') }}<input type="file" accept=".json,.txt,application/json,text/plain" @change="load" /></label></div>
+        <p class="small muted">{{ tr('Exporte aqui, mande o arquivo para você mesmo e abra no outro aparelho. O arquivo leva tudo, inclusive fotos e PDFs. Se a casa já estiver lá, o Planta mostra as diferenças antes de trocar. Os aparelhos não se atualizam sozinhos.', 'Export here, send the file to yourself, and open it on the other device. The file holds everything, photos and PDFs too. If the home is already there, Planta shows the differences before it replaces anything. The devices do not update each other.') }}</p>
+        <div class="space"><div class="row"><b class="grow">{{ tr('Espaço dos arquivos', 'Space of the files') }}</b><span class="num">{{ megabytes(space.total) }} {{ tr('de', 'of') }} {{ megabytes(HOME_LIMIT) }}</span></div>
+          <div class="bar" :class="{ low: spaceLow }"><i :style="{ width: Math.min(100, (space.total / HOME_LIMIT) * 100) + '%' }" /></div>
+          <p class="small muted">{{ tr('Fotos', 'Photos') }}: {{ megabytes(space.photos) }}. PDF: {{ megabytes(space.pdfs) }}.<template v-if="space.quota"> {{ tr('Este navegador ainda aceita', 'This browser still takes') }} {{ megabytes(Math.max(0, space.quota - space.browser)) }}.</template></p>
+          <p v-if="spaceLow" class="warn">{{ tr('O espaço está acabando. Exporte a casa e remova PDFs grandes.', 'Space is running out. Export the home and remove large PDFs.') }}</p>
+          <div v-if="space.unused" class="row wrap"><span class="small grow">{{ tr(`${megabytes(space.unused)} são de arquivos já removidos. Eles somem em uma semana.`, `${megabytes(space.unused)} belong to removed files. They go away in a week.`) }}</span><button @click="freeSpace">{{ tr('Apagar agora, sem desfazer', 'Delete now, without undo') }}</button></div></div>
         <hr />
         <h3>{{ tr('Casas neste aparelho', 'Homes on this device') }}</h3>
         <div v-for="h in homes" :key="h.id" class="row">
@@ -101,6 +100,14 @@ const dropFloor = () => { edit(h => removeFloor(h, floor.value.id)); ui.floorId 
         <div class="row wrap"><button class="grow" @click="make('empty')">{{ tr('Nova casa vazia', 'New empty home') }}</button><button class="grow" @click="make('demo')">{{ tr('Casa de exemplo', 'Example home') }}</button></div>
         <hr />
         <div class="row"><span class="grow">{{ tr('Idioma', 'Language') }}</span><div class="seg"><button :class="{ on: ui.lang === 'pt' }" @click="setLang('pt')">Português</button><button :class="{ on: ui.lang === 'en' }" @click="setLang('en')">English</button></div></div>
+        <button v-if="installer" @click="install">{{ tr('Instalar como aplicativo', 'Install as an app') }}</button>
+        <p v-else-if="apple && worksOffline" class="small muted">{{ tr('Para instalar: Compartilhar, depois Adicionar à Tela de Início. O aplicativo instalado começa vazio. Exporte a casa antes e abra o arquivo nele.', 'To install: Share, then Add to Home Screen. The installed app starts empty. Export the home first and open the file in it.') }}</p>
+        <p class="small muted">Planta {{ version }}. {{ worksOffline ? tr('Abre também sem internet.', 'It also opens without a connection.') : '' }}</p>
+      </template>
+
+      <template v-if="ui.dialog === 'import'">
+        <header class="row"><h2 class="grow">{{ tr('Esta casa já está aqui', 'This home is already here') }}</h2><button class="bare" :aria-label="tr('Fechar', 'Close')" @click="close"><Icon name="close" /></button></header>
+        <ImportReview @cancel="close" />
       </template>
 
       <template v-if="ui.dialog === 'floors'">
@@ -150,6 +157,7 @@ dialog { border: 0; border-radius: 10px; padding: 0; width: min(480px, calc(100v
 dialog::backdrop { background: #17302a80; }
 .in { padding: 16px; }
 .file { position: relative; border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; text-align: center; min-height: 36px; } .file input { position: absolute; inset: 0; opacity: 0; height: 100%; cursor: pointer; } .file:focus-within { outline: 3px solid var(--tape); }
+.space { display: flex; flex-direction: column; gap: 6px; } .bar { height: 8px; background: var(--line2); border-radius: 4px; overflow: hidden; } .bar i { display: block; height: 100%; min-width: 2px; background: var(--green); } .bar.low i { background: var(--brick); }
 .circ { display: grid; grid-template-columns: 74px 1fr 90px 40px; gap: 8px; align-items: end; } .circ button { padding: 0; display: grid; place-items: center; }
 .verdict { font-size: 17px; padding: 10px 12px; } .good { background: var(--green2); border-left: 4px solid var(--green); }
 </style>
