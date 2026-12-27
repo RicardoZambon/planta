@@ -45,6 +45,6 @@ The server also keeps the last 50 versions of each home. The dialog *Shared home
 ## A new version
 
 1. Change the version in `package.json` and in `zambon-planta/umbrel-app.yml`, and run `npm run check`.
-2. Push a tag such as `v1.2.0`. The release workflow builds the image and writes the digest in its summary.
+2. Push a tag such as `v1.2.1`. The release workflow builds the image and writes the digest in its summary.
 3. Put the version and the digest in `zambon-planta/docker-compose.yml`.
 4. Copy the folder `zambon-planta` to the store.
