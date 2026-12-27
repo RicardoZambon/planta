@@ -3,7 +3,7 @@ version: "3.7"
 services:
   server:
     # The digest pins the image. deploy/umbrel/README.md in the Planta repository says how to change it.
-    image: ghcr.io/ricardozambon/planta:1.2.0
+    image: ghcr.io/ricardozambon/planta:1.2.0@sha256:f9eda8650a96146d15b8db723e2641c4c71fc43ff0748cfdfbce069a237216c4
     user: "1000:1000"
     networks:
       - postgresql
