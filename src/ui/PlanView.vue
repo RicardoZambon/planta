@@ -402,7 +402,7 @@ const dims = computed(() => faces.value.flatMap((f, fi) => {
   })
 }))
 const dimEdge = computed(() => {
-  const d = dim.value, f = d && faces.value[d.face], e = f?.edges[d.edge]
+  const d = dim.value, f = d && faces.value[d.face], e = d && f?.edges[d.edge]
   return d && f && e ? { f, e, l: dist(e.a, e.b) } : null
 })
 function changeDim(v: number) {

@@ -1,4 +1,0 @@
-{ "version": "0.0.1", "configurations": [
-  { "name": "planta-dev", "runtimeExecutable": "npx", "runtimeArgs": ["vite", "--port", "5391", "--strictPort"], "port": 5391 },
-  { "name": "planta-final", "runtimeExecutable": "npx", "runtimeArgs": ["vite", "preview", "--port", "5392", "--strictPort"], "port": 5392 }
-] }
