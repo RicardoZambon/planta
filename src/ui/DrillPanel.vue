@@ -29,6 +29,7 @@ const breaker = (e: WallElement) => {
   return e.layer === 'conduit' ? tr('Circuito não registrado. Desligue o disjuntor geral.', 'Circuit not recorded. Turn off the main breaker.') : ''
 }
 const depthText = (f: Finding) => f.depth === null ? tr('Profundidade não registrada', 'Depth not recorded')
+  : f.depth < 0 || f.depth > props.wall.thickness ? tr('Passa fora do corpo desta parede', 'Runs outside the body of this wall')
   : tr(`Registrado a ${numText(f.depth)} cm de profundidade`, `Recorded ${numText(f.depth)} cm deep`) + (f.reaches ? tr(', seu furo pode chegar lá', ', your hole can get there') : tr(`, seu furo tem ${numText(ui.drillDepth)} cm`, `, your hole is ${numText(ui.drillDepth)} cm`))
 const verdict = computed(() => {
   const r = props.report
@@ -79,7 +80,7 @@ const verdict = computed(() => {
           <div><b>{{ title(f.element) }}</b>
             <p><b class="num">{{ f.clearance > 0 ? `${numText(f.clearance)} cm` : tr('No ponto', 'At the point') }}</b> {{ way(f) }}<template v-if="!f.element.inside">, {{ tr('fora desta parede', 'outside this wall') }}</template></p>
             <p>{{ depthText(f) }}.</p>
-            <p>{{ tr('Registro', 'Record') }}: {{ howText(f.element.source.how, ui.lang) }}, {{ tr(`pode errar ${f.margin} cm`, `can be ${f.margin} cm wrong`) }}.<template v-if="f.element.source.note"> {{ f.element.source.note }}.</template></p>
+            <p>{{ tr('Registro', 'Record') }}: {{ howText(f.element.source.how, ui.lang) }}, {{ tr(`pode errar ${f.margin} cm`, `can be ${f.margin} cm wrong`) }}.{{ f.element.source.note ? ' ' + f.element.source.note.replace(/\.?$/, '.') : '' }}</p>
             <p v-if="breaker(f.element)" class="breaker">{{ breaker(f.element) }}</p></div>
         </button>
       </section>

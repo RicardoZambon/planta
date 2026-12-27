@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { Vec } from '../core/types'
 /** The tape measure of the app: a yellow band with black marks. `k` is the number of pixels per cm. */
-const props = defineProps<{ a: Vec; b: Vec; k: number; text: string; thin?: boolean }>()
+const props = defineProps<{ a: Vec; b: Vec; k: number; text: string; thin?: boolean; pad?: number }>()
 const g = computed(() => {
   const dx = props.b.x - props.a.x, dy = props.b.y - props.a.y
   let angle = (Math.atan2(dy, dx) * 180) / Math.PI
@@ -12,7 +12,8 @@ const g = computed(() => {
   const step = [1, 5, 10, 50, 100].find(s => s * props.k >= 5) ?? 100
   let ticks = ''
   if (!props.thin) for (let i = 1; i * step * props.k < px && i < 600; i++) ticks += `M${i * step * props.k} -8v${i % 10 === 0 ? 7 : i % 5 === 0 ? 5 : 3}`
-  return { angle, px, from, ticks, w: props.text.length * 7.2 + 10 }
+  const mid = props.pad ? (from === props.b ? px + props.pad : px - props.pad) / 2 : px / 2
+  return { angle, px, from, ticks, mid, w: props.text.length * 7.2 + 10 }
 })
 </script>
 <template>
@@ -24,7 +25,7 @@ const g = computed(() => {
       <rect x="0" y="-9" :width="g.px" height="18" fill="var(--tape)" stroke="var(--tape-ink)" stroke-width=".8" />
       <path :d="g.ticks" stroke="var(--tape-ink)" stroke-width="1" />
     </template>
-    <g :transform="`translate(${g.px / 2} 0)`">
+    <g :transform="`translate(${g.mid} 0)`">
       <rect :x="-g.w / 2" y="-9" :width="g.w" height="18" rx="2" fill="var(--tape)" />
       <text y="5" text-anchor="middle" font-family="var(--num)" font-size="14" fill="var(--tape-ink)">{{ text }}</text>
     </g>

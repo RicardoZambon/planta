@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import type { InWall, Side, Spot, Vec } from '../core/types'
+import type { InWall, Side, Spot, Vec, Wall } from '../core/types'
 import { inWall, uid } from '../core/types'
 import { layerOf, pointStyle } from '../core/catalog'
 import { MARGIN, checkDrill, wallElements, type WallElement } from '../core/drill'
@@ -8,6 +8,7 @@ import { routeStep } from '../core/edit'
 import { footprint } from '../core/fit'
 import { snapAlong } from '../core/snap'
 import { faceSpans, frameOf, openingsOf, resolveSpot, sToView, spanAt, toWall, viewToS, wallHeight, wallOutline } from '../core/walls'
+import { roomAt } from '../core/rooms'
 import { cancelPreview, cm, commit, edit, faces, finishRoute, floor, home, preview, removeSelected, select, setTool, tr, ui, wallFrom, wallTitle } from './app'
 import DrillPanel from './DrillPanel.vue'
 import Icon from './Icon.vue'
@@ -43,19 +44,29 @@ const near = computed(() => {
 // --- Camera ---
 const svg = ref<SVGSVGElement>(), size = reactive({ w: 800, h: 500 }), cam = reactive({ x: 200, z: 130, k: 1 })
 const u = computed(() => 1 / cam.k)
-const fit = () => {
-  const [a, b] = face.value
+/** Names of the rooms that this side looks into, one for each stretch. */
+const names = computed(() => {
+  const w = wall.value
+  if (!w) return []
+  const f = frameOf(w), k = (side.value === 'L' ? 1 : -1) * (f.half + 3)
+  return spans.value.map(s => { const m = (s.from + s.to) / 2, r = roomAt(faces.value, { x: w.a.x + f.u.x * m + f.n.x * k, y: w.a.y + f.u.y * m + f.n.y * k }); return r ? r.room?.name ?? '' : tr('Lado de fora', 'Outside') })
+})
+/** Shows the stretch around `near`, or the whole wall. */
+const fit = (near?: number) => {
+  const span = near === undefined ? null : spanAt(spans.value, near)
+  const [a, b] = span ? [X(span.from), X(span.to)].sort((p, q) => p - q) : face.value
   cam.k = Math.max(0.1, Math.min((size.w - 90) / (b - a), (size.h - 100) / (top.value + 14)))
   cam.x = (a + b) / 2 - 14 / cam.k; cam.z = top.value / 2 - 10 / cam.k
 }
+let start: number | undefined
 let watcher: ResizeObserver | null = null
 watch(svg, el => {
   watcher?.disconnect()
   if (!el) return
-  watcher = new ResizeObserver(() => { const r = el.getBoundingClientRect(); if (r.width) { const first = size.w !== r.width; size.w = r.width; size.h = r.height; if (first || Math.abs(size.h - r.height) > 80) fit() } })
+  watcher = new ResizeObserver(() => { const r = el.getBoundingClientRect(); if (r.width) { const first = size.w !== r.width; size.w = r.width; size.h = r.height; if (first || Math.abs(size.h - r.height) > 80) fit(ui.drill?.s ?? start) } })
   watcher.observe(el)
 })
-watch(() => [ui.wallId, ui.side], fit)
+watch(() => [ui.wallId, ui.side], ([id], [old]) => { if (id !== old && ui.drill) start = ui.drill.s; fit(start) })
 onMounted(() => { window.addEventListener('keydown', key); if (ui.tool !== 'route' && ui.tool !== 'point' && ui.tool !== 'select') ui.tool = 'drill' })
 onBeforeUnmount(() => { watcher?.disconnect(); window.removeEventListener('keydown', key) })
 const at = (e: { clientX: number; clientY: number }) => { const r = svg.value!.getBoundingClientRect(); return { x: cam.x + (e.clientX - r.left - size.w / 2) / cam.k, z: cam.z - (e.clientY - r.top - size.h / 2) / cam.k } }
@@ -204,13 +215,14 @@ const pick = computed(() => {
 const map = ref<SVGSVGElement>(), hover = ref<{ id: string; side: Side } | null>(null)
 const mapPoint = (e: PointerEvent | MouseEvent): Vec => { const m = map.value!.getScreenCTM()!.inverse(), p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m); return { x: p.x, y: p.y } }
 function hoverWall(e: PointerEvent) { const h = wallFrom(mapPoint(e), 60); hover.value = h && { id: h.wall.id, side: h.side } }
-function pickWall(e: MouseEvent) { const h = wallFrom(mapPoint(e), 120); if (h) { ui.wallId = h.wall.id; ui.side = h.side; ui.drill = null; ui.sel = null } }
+function pickWall(e: MouseEvent) { const h = wallFrom(mapPoint(e), 120); if (h) { start = h.s; ui.wallId = h.wall.id; ui.side = h.side; ui.drill = null; ui.sel = null } }
 const edgeLine = (id: string, s: Side) => {
   const w = floor.value.walls.find(x => x.id === id)
   if (!w) return ''
   const f = frameOf(w), k = (s === 'L' ? 1 : -1) * (f.half + 4), a = { x: w.a.x + f.n.x * k, y: w.a.y + f.n.y * k }, b = { x: w.b.x + f.n.x * k, y: w.b.y + f.n.y * k }
   return `M${a.x} ${a.y}L${b.x} ${b.y}`
 }
+const hole = (w: Wall, s: number, width: number) => { const f = frameOf(w); return `M${w.a.x + f.u.x * (s - width / 2)} ${w.a.y + f.u.y * (s - width / 2)}l${f.u.x * width} ${f.u.y * width}` }
 const poly = (pts: Vec[]) => `M${pts.map(p => `${p.x} ${p.y}`).join('L')}Z`
 const hint = computed(() => ui.tool === 'point' ? tr('Toque onde fica o ponto', 'Tap where the point is') : ui.routeId ? tr('Continue tocando. Para virar o canto, troque de parede', 'Keep tapping. To go around the corner, change the wall') : tr('Toque onde o trajeto começa', 'Tap where the route starts'))
 const change = () => { ui.wallId = ''; ui.drill = null; ui.sel = null; ui.sheet = false }
@@ -222,6 +234,7 @@ const change = () => { ui.wallId = ''; ui.drill = null; ui.sel = null; ui.sheet 
     <svg v-if="pick" ref="map" :viewBox="`${pick.x} ${pick.y} ${pick.w} ${pick.h}`" @pointermove="hoverWall" @pointerleave="hover = null" @click="pickWall">
       <path v-for="(f, i) in faces" :key="i" :d="poly(f.poly)" fill="#fff" />
       <path v-for="w in floor.walls" :key="w.id" :d="poly(wallOutline(floor, w).poly)" fill="#5c736c" stroke="#5c736c" />
+      <path v-for="o in floor.walls.flatMap(w => openingsOf(floor, w).map(o => ({ o, w })))" :key="o.o.id" :d="hole(o.w, o.o.s, o.o.w)" :stroke="o.o.kind === 'window' ? '#cfe3ea' : '#fff'" :stroke-width="o.w.thickness - 4" />
       <path v-if="hover" :d="edgeLine(hover.id, hover.side)" stroke="var(--tape)" stroke-width="14" stroke-linecap="round" />
       <text v-for="(f, i) in faces" :key="'t' + i" :x="f.label.x" :y="f.label.y" text-anchor="middle" :font-size="Math.max(16, pick.w / 42)">{{ f.room?.name }}</text>
     </svg>
@@ -269,9 +282,9 @@ const change = () => { ui.wallId = ''; ui.drill = null; ui.sel = null; ui.sheet 
             <template v-if="ui.tool === 'drill' && aimEnds && ui.drill">
               <g pointer-events="none">
                 <path v-for="(n, i) in nearest" :key="i" :d="`M${aimEnds.x} ${aimEnds.y}L${n.x} ${n.y}`" stroke="var(--brick)" :stroke-width="1.5 * u" :stroke-dasharray="`${2 * u} ${3 * u}`" />
-                <Tape v-if="aimEnds.x - aimEnds.left > 1" :a="{ x: aimEnds.left, y: aimEnds.y }" :b="{ x: aimEnds.x, y: aimEnds.y }" :k="cam.k" :text="cm(aimEnds.x - aimEnds.left)" />
+                <Tape v-if="aimEnds.x - aimEnds.left > 1" :a="{ x: aimEnds.left, y: aimEnds.y }" :b="{ x: aimEnds.x, y: aimEnds.y }" :k="cam.k" :text="cm(aimEnds.x - aimEnds.left)" :pad="16" />
                 <Tape v-if="aimEnds.right - aimEnds.x > 1" :a="{ x: aimEnds.x, y: aimEnds.y }" :b="{ x: aimEnds.right, y: aimEnds.y }" :k="cam.k" :text="cm(aimEnds.right - aimEnds.x)" thin />
-                <Tape v-if="ui.drill.z > 1" :a="{ x: aimEnds.x, y: 0 }" :b="{ x: aimEnds.x, y: aimEnds.y }" :k="cam.k" :text="cm(ui.drill.z)" />
+                <Tape v-if="ui.drill.z > 1" :a="{ x: aimEnds.x, y: 0 }" :b="{ x: aimEnds.x, y: aimEnds.y }" :k="cam.k" :text="cm(ui.drill.z)" :pad="16" />
               </g>
               <g :transform="`translate(${aimEnds.x} ${aimEnds.y}) scale(${u})`" class="aim"><circle r="15" fill="#fff" fill-opacity=".85" stroke="var(--ink)" stroke-width="2" /><path d="M-22 0H-6M6 0H22M0 -22V-6M0 6V22" stroke="var(--ink)" stroke-width="2.4" /></g>
               <circle :cx="aimEnds.x" :cy="aimEnds.y" :r="Math.max(ui.bitMm / 20, 2.2 * u)" fill="var(--brick)" pointer-events="none" />
@@ -282,12 +295,13 @@ const change = () => { ui.wallId = ''; ui.drill = null; ui.sel = null; ui.sheet 
               <template v-if="spanAt(spans, ghost.s)"><Tape :a="{ x: Math.min(X(spanAt(spans, ghost.s)!.from), X(spanAt(spans, ghost.s)!.to)), y: Y(ghost.z) }" :b="{ x: X(ghost.s), y: Y(ghost.z) }" :k="cam.k" :text="cm(X(ghost.s) - Math.min(X(spanAt(spans, ghost.s)!.from), X(spanAt(spans, ghost.s)!.to)))" thin /><Tape v-if="ghost.z > 2" :a="{ x: X(ghost.s), y: 0 }" :b="{ x: X(ghost.s), y: Y(ghost.z) }" :k="cam.k" :text="cm(ghost.z)" thin /></template>
               <circle :cx="X(ghost.s)" :cy="Y(ghost.z)" :r="6 * u" fill="var(--tape)" stroke="var(--ink)" :stroke-width="1.5 * u" />
             </g>
+            <text v-for="(v, i) in views" :key="'n' + i" :transform="`translate(${(v[0] + v[1]) / 2} ${Y(top) - 26 * u}) scale(${u})`" text-anchor="middle" class="room">{{ (v[1] - v[0]) * cam.k > 60 ? names[i] : '' }}</text>
             <Tape v-for="(v, i) in views" :key="'d' + i" :a="{ x: v[0], y: 22 * u }" :b="{ x: v[1], y: 22 * u }" :k="cam.k" :text="cm(v[1] - v[0])" thin />
             <Tape :a="{ x: face[0] - 20 * u, y: 0 }" :b="{ x: face[0] - 20 * u, y: Y(top) }" :k="cam.k" :text="cm(top)" thin />
           </g>
         </svg>
         <ToolOptions v-if="ui.tool === 'point' || ui.tool === 'route'" :hint="hint" wall-view />
-        <button class="fit" :aria-label="tr('Ver a parede toda', 'Show the whole wall')" @click="fit"><Icon name="fit" /></button>
+        <button class="fit" :aria-label="tr('Ver a parede toda', 'Show the whole wall')" @click="start = undefined; fit()"><Icon name="fit" /></button>
       </div>
     </div>
     <aside v-if="ui.tool === 'drill'" class="side"><DrillPanel :wall="wall" :report="report" /></aside>
@@ -297,6 +311,6 @@ const change = () => { ui.wallId = ''; ui.drill = null; ui.sel = null; ui.sheet 
 .choose { height: 100%; overflow: auto; padding: 18px; display: flex; flex-direction: column; gap: 8px; align-items: center; } .choose svg { width: 100%; flex: 1; min-height: 200px; max-width: 1000px; cursor: pointer; } .choose text { font-family: var(--num); fill: var(--ink); }
 .wallview { height: 100%; display: grid; grid-template-columns: 1fr; } .withpanel { grid-template-columns: 1fr 350px; } .stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; } .head { padding: 8px 12px; background: var(--paper); border-bottom: 1px solid var(--line); } .title { flex: 1; min-width: 100px; font-size: 17px; }
 .canvas { flex: 1; position: relative; min-height: 0; } .canvas > svg { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; } svg.drill, svg.point, svg.route { cursor: crosshair; } svg.select .el { cursor: pointer; }
-.soft { font-family: var(--num); font-size: 13px; fill: #7a6c4a; } .side { background: var(--paper); border-left: 1px solid var(--line); overflow: auto; padding: 14px; } .fit { position: absolute; right: 10px; bottom: 10px; padding: 0; width: 38px; min-height: 38px; display: grid; place-items: center; }
+.room { font-family: var(--num); font-size: 17px; fill: var(--ink); } .soft { font-family: var(--num); font-size: 13px; fill: #7a6c4a; } .side { background: var(--paper); border-left: 1px solid var(--line); overflow: auto; padding: 14px; } .fit { position: absolute; right: 10px; bottom: 10px; padding: 0; width: 38px; min-height: 38px; display: grid; place-items: center; }
 @media (max-width: 760px) { .withpanel { grid-template: minmax(0, 1fr) minmax(0, 1fr) / 100%; } .side { border: 0; border-top: 2px solid var(--ink); padding: 10px 12px; } .head { padding: 5px 6px; gap: 5px; } .head button { padding: 5px 8px; min-height: 38px; font-size: 14px; } .title { order: -1; min-width: 100%; font-size: 15px; padding: 2px 4px 0; } .long { display: none; } }
 </style>
