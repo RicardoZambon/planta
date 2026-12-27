@@ -80,7 +80,7 @@ const verdict = computed(() => {
           <div><b>{{ title(f.element) }}</b>
             <p><b class="num">{{ f.clearance > 0 ? `${numText(f.clearance)} cm` : tr('No ponto', 'At the point') }}</b> {{ way(f) }}<template v-if="!f.element.inside">, {{ tr('fora desta parede', 'outside this wall') }}</template></p>
             <p>{{ depthText(f) }}.</p>
-            <p>{{ tr('Registro', 'Record') }}: {{ howText(f.element.source.how, ui.lang) }}, {{ tr(`pode errar ${f.margin} cm`, `can be ${f.margin} cm wrong`) }}.{{ f.element.source.note ? ' ' + f.element.source.note.replace(/\.?$/, '.') : '' }}</p>
+            <p>{{ tr('Como se sabe', 'How it is known') }}: {{ howText(f.element.source.how, ui.lang) }}, {{ tr(`pode errar ${f.margin} cm`, `can be ${f.margin} cm wrong`) }}.{{ f.element.source.note ? ' ' + f.element.source.note.replace(/\.?$/, '.') : '' }}</p>
             <p v-if="breaker(f.element)" class="breaker">{{ breaker(f.element) }}</p></div>
         </button>
       </section>

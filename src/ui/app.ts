@@ -352,7 +352,7 @@ export function say(text: string, canUndoIt = false) {
 // --- Moving between views ---
 
 export function goWall(id: string, side: Side, drill: { s: number; z: number } | null = null) {
-  ui.wallId = id; ui.side = side; ui.drill = drill; ui.view = 'wall'
+  ui.wallId = id; ui.side = side; ui.drill = drill && { s: drill.s, z: Math.round(drill.z) }; ui.view = 'wall'
   ui.tool = 'drill'
 }
 /** Opens the wall view for an element in a wall, on the side from which it was measured. */

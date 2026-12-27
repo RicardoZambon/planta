@@ -1,0 +1,81 @@
+# Planta
+
+Planta is a map of your own home. It answers three questions.
+
+1. **I want to drill here. What is behind this wall?**
+2. **Where is my drill?**
+3. **Does this wardrobe fit in that room?**
+
+![Plan of the example home](docs/plan.jpg)
+
+The app speaks Brazilian Portuguese and English.
+
+## Open it
+
+Open `dist/index.html` in a browser. It is one file with everything inside. No installation and no server.
+
+The first screen offers an empty home, an example home, or a file that you exported before. The example home is invented.
+
+## Your data
+
+- Everything stays in your browser, on your device.
+- There is no account and no telemetry. The page makes no network calls, and its content policy blocks them.
+- The data belongs to the browser and to the address of the page. Another browser, another device or a moved file starts empty.
+- Cleaning the browser data deletes the home. **Export often**: open the home menu and choose *Export to one file*. The file holds the photos too.
+- To use the home on a phone, export it on the computer and import it there. The two copies do not sync.
+- The exported file shows where you live and what you own. Keep it private.
+
+## Start with your real home
+
+1. Take a tape measure, or a scan of the plan. With a scan, choose *Choose picture* in the plan. Click two points with a known distance and write it.
+2. Draw one room with the **Room** tool. Click a corner and write the inside size, for example `350 x 400`.
+3. Add the next rooms against it. They share the wall. To correct a measure, click its yellow tag.
+4. Add doors and windows.
+5. Record what is inside the walls. Begin with the walls that you are likely to drill: bathroom, kitchen, laundry, and the wall of the electrical panel.
+6. For each pipe, say how you know it: measured, photo, project or guess. Attach photos of the open wall if you have them.
+7. Create the circuits of the electrical panel, so that the drill check can say which breaker to turn off.
+8. Add the furniture. Divide it into shelves and drawers, and store your things.
+
+## Drill check
+
+![A wall from the front with the drill check](docs/wall.jpg)
+
+Choose **Drill**, then the wall, on the side where you stand. Tap the point, or write its distance to the corners and the floor.
+
+The answer lists what is recorded within 50 cm: how far, in which direction, how deep, and how the record is known. Distances go from the edge of the drill bit to the edge of the pipe, along the wall, and are rounded down.
+
+Each record has a margin for error. A measured pipe can be 3 cm wrong, one seen in a photo 6 cm, one from the project 15 cm, and a guess 30 cm. These numbers are a choice of this app. They do not come from a norm.
+
+**Planta only knows what somebody recorded. It never says that a point is safe.** Walls can hide pipes and wires that nobody wrote down. Use a detector, and turn off the breaker and the water.
+
+The suggested heights for sockets, switches and valves are only common values. Change them freely. They do not follow a norm.
+
+## Things
+
+Search shows the path, such as *Garage > Blue cabinet > Drawer 2*. *Show in 3D* flies there and opens the drawer. To move a thing, drag it onto a place, or tap the move sign and then the place. A thing can also be marked as lent.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+Z`, `Ctrl+Y` | Undo, redo |
+| `Esc` | Leave a tool, clear the selection |
+| `Del` | Remove the selection |
+| `R` | Turn the selected furniture |
+| Arrows | Move the selected furniture or the drill point by 1 cm, with `Shift` by 10 cm |
+| Numbers | Write an exact size while drawing |
+
+## Work on the code
+
+You need Node 24.
+
+```
+npm install
+npm run dev        # http://localhost:5391
+npm run check      # tests, type check and build
+```
+
+`src/core` holds the rules, without any interface code, and has the tests. `src/ui` holds the screens and `src/three` the 3D view. `npm run check` also writes `dist/index.html`. Commit it with the change.
+
+- [Design](docs/design.md)
+- [Plan for a home server](docs/server-plan.md)
