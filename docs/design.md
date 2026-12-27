@@ -1,0 +1,57 @@
+# Planta: design
+
+Planta is a map of a real home. It answers three questions.
+
+1. "I want to drill here. What is behind this wall?"
+2. "Where is my drill?"
+3. "Does this wardrobe fit in that room?"
+
+A feature that helps none of the three does not belong here.
+
+## Data model
+
+There is one model, `Home`. Every view reads it and changes it. Nothing is stored twice.
+
+- **Units.** Everything is in centimetres. In the plan, `x` grows to the right and `y` grows down. Height `z` starts at the floor.
+- **Floor** holds walls, openings, room names, furniture, routes, points and one plan image.
+- **Wall** is a centre line with a thickness and a height. Walls join when their ends meet, or when an end touches another wall.
+- **Room** is only a name with an anchor point. The outline and the area are computed from the walls.
+- **Position in a wall** is `s` (distance along the wall), `z`, the side, and the depth from that side. It moves with the wall. The depth can be unknown.
+- **Route** is a list of positions, in walls or free in the floor or the ceiling. It has a kind, a diameter and maybe a circuit.
+- **Point** is a box, socket, switch, valve, drain or panel.
+- **Source** says how a hidden element is known: measured, photo, project or guess.
+- **Place** is a shelf, drawer or box. Its parent is a piece of furniture or another place.
+- **Thing** is in a room, a piece of furniture or a place. It has quantity, tags, photos and loans.
+- **Photos** are stored apart from the model, by id.
+
+## Screens
+
+- **Plan**: draw walls, rooms, doors, furniture and routes.
+- **3D**: the same model, from above or on foot. Walls can fade.
+- **Wall**: one side of one wall, seen from the front. The drill check lives here.
+- **Things**: search, browse, store, move and lend. This is the first screen on a phone.
+
+A panel shows the selected element. It is at the side on a desktop and at the bottom on a phone.
+
+## Decisions
+
+- **The drill check is careful.** It ignores the depth when it chooses the warning level, because a depth is often wrong. It uses a margin for each source. It rounds distances down. It never says "safe".
+- **The wall view and the drill check use the same function** to find what is in a wall. What the check knows is also visible.
+- **A box without a recorded pipe or conduit gives a warning** above and below it.
+- **Inside measures come first.** People measure from wall face to wall face. The room tool and the length fields use that measure.
+- **Undo keeps snapshots.** The model is small, because photos are outside it.
+- **Storage is behind one interface.** The app uses IndexedDB. See [server-plan.md](server-plan.md) for a later home server.
+- **No network.** A content policy in the page blocks outside requests.
+
+## Look
+
+The drawing is the hero. The memorable element is the tape measure: every dimension is a yellow tape with black marks. The rest is quiet: tracing paper, dark green ink, one petrol green for actions. Each layer has its own line pattern and its own sign, so colour is never the only clue.
+
+## Plan
+
+1. Plan in 2D and saving.
+2. 3D.
+3. Furniture, places and search.
+4. Routes, wall view and drill check.
+5. Photos and plan image.
+6. Polish, review and README.
