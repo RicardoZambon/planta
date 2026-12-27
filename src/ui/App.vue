@@ -2,6 +2,8 @@
 import { computed, defineAsyncComponent, onMounted } from 'vue'
 import { late, canRedo, canUndo, commit, floor, floorsSorted, home, openHome, photoUrl, redo, saveNow, say, setTool, tr, ui, undo, type Tool, type View } from './app'
 import { updateReady, useNewVersion } from './offline'
+import { isShared, shared } from './shared'
+import { sharedShort, sharedText } from './sharedText'
 import CareView from './CareView.vue'
 import Dialogs from './Dialogs.vue'
 import Icon from './Icon.vue'
@@ -74,9 +76,11 @@ function dropPhoto() {
       <button class="bare sq" :disabled="!canUndo" :aria-label="tr('Desfazer', 'Undo')" :title="tr('Desfazer (Ctrl+Z)', 'Undo (Ctrl+Z)')" @click="undo"><Icon name="undo" /></button>
       <button class="bare sq" :disabled="!canRedo" :aria-label="tr('Refazer', 'Redo')" :title="tr('Refazer (Ctrl+Y)', 'Redo (Ctrl+Y)')" @click="redo"><Icon name="redo" /></button>
       <button v-if="ui.view !== 'things' && ui.view !== 'care'" class="bare sq" :class="{ on: ui.showLayers }" :aria-label="tr('Camadas', 'Layers')" :title="tr('Camadas', 'Layers')" @click="ui.showLayers = !ui.showLayers"><Icon name="eye" /></button>
+      <button v-if="isShared" class="bare small link" :class="{ off: shared.state !== 'ok' }" :title="sharedText" @click="ui.dialog = 'family'"><i /><span>{{ sharedShort }}</span></button>
       <span v-if="!ui.phone" class="small save" :class="ui.save" role="status">{{ saveText }}</span>
     </header>
-    <div v-if="ui.save === 'conflict'" class="bad strip">{{ tr('Esta casa mudou em outra aba. Para não apagar aquele trabalho, esta aba parou de salvar.', 'This home changed in another tab. To protect that work, this tab stopped saving.') }} <button @click="openHome(home.id)">{{ tr('Carregar a versão salva', 'Load the saved version') }}</button></div>
+    <div v-if="home.clashes.length" class="warn strip">{{ home.clashes.length === 1 ? tr('Duas pessoas mudaram a mesma coisa.', 'Two people changed the same thing.') : tr(`Duas pessoas mudaram as mesmas ${home.clashes.length} coisas.`, `Two people changed the same ${home.clashes.length} things.`) }} <button @click="ui.dialog = 'clashes'">{{ tr('Escolher', 'Choose') }}</button></div>
+    <div v-else-if="ui.save === 'conflict' && !isShared" class="bad strip">{{ tr('Esta casa mudou em outra aba. Para não apagar aquele trabalho, esta aba parou de salvar.', 'This home changed in another tab. To protect that work, this tab stopped saving.') }} <button @click="openHome(home.id)">{{ tr('Carregar a versão salva', 'Load the saved version') }}</button></div>
     <div v-else-if="ui.save === 'error'" class="bad strip">{{ tr('A última mudança não foi salva. O aparelho pode estar sem espaço. Exporte a casa para não perder nada.', 'The last change was not saved. The device may be out of space. Export the home to keep your work.') }} <button @click="saveNow()">{{ tr('Tentar de novo', 'Try again') }}</button> <button @click="ui.dialog = 'homes'">{{ tr('Exportar', 'Export') }}</button></div>
     <div v-else-if="updateReady" class="warn strip">{{ tr('Há uma versão nova do Planta. Sua casa continua salva.', 'There is a new version of Planta. Your home stays saved.') }} <button @click="update">{{ tr('Atualizar agora', 'Update now') }}</button></div>
     <nav v-if="ui.view === 'plan'" class="rail" :aria-label="tr('Ferramentas', 'Tools')">
@@ -111,12 +115,13 @@ function dropPhoto() {
 .floorbtn { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
 .find { flex: 1; min-width: 120px; max-width: 460px; margin: 0 auto; } .sq { padding: 0; width: 38px; height: 38px; display: grid; place-items: center; flex: none; }
 .save { min-width: 128px; white-space: nowrap; color: var(--ink2); } .save.error, .save.conflict, .save.memory { color: var(--brick); font-weight: 600; }
-.strip { grid-area: strip; } .count { font-style: normal; background: var(--brick); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 12px; margin-left: 4px; }
+.strip { grid-area: strip; } .link { display: flex; align-items: center; gap: 6px; white-space: nowrap; text-decoration: none; } .link i { width: 9px; height: 9px; border-radius: 50%; background: var(--green); } .link.off { color: var(--brick); font-weight: 600; } .link.off i { background: var(--brick); } .count { font-style: normal; background: var(--brick); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 12px; margin-left: 4px; }
 .rail { grid-area: rail; width: 84px; background: var(--paper); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 8px 6px; gap: 3px; overflow: auto; }
 .rail button { border-color: transparent; padding: 7px 2px; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 12px; line-height: 1.15; }
 main { grid-area: main; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .panel { grid-area: panel; width: 316px; background: var(--paper); border-left: 1px solid var(--line); padding: 14px; overflow: auto; }
 .phone.app { grid-template: "top" 50px "strip" auto "main" 1fr "rail" auto "tabs" auto / 100%; }
+.phone .link:not(.off) span { display: none; } .phone .link { padding: 6px; font-size: 13px; }
 .phone .top { padding: 0 4px; gap: 2px; } .phone .homebtn { flex: 1; }
 .phone .rail { width: auto; display: grid; grid-template-columns: repeat(4, 1fr); overflow: visible; border: 0; border-top: 1px solid var(--line); padding: 3px; gap: 2px; } .phone .rail button { min-height: 46px; font-size: 11px; padding: 3px 0; justify-content: center; gap: 1px; }
 .phone .panel { grid-area: main; align-self: end; width: 100%; max-height: 62%; z-index: 7; border: 0; border-top: 2px solid var(--ink); box-shadow: 0 -4px 20px #17302a33; }

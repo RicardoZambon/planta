@@ -4,10 +4,11 @@ import { inWall, newFloor, newHome, uid } from '../core/types'
 import { LAYERS } from '../core/catalog'
 import { demoHome } from '../core/demo'
 import { calendarFile, lateCount, newCare, targetName, today } from '../core/care'
-import { differences, relation, type Difference, type Relation } from '../core/compare'
+import { contentOf, differences, relation, type Difference, type Relation } from '../core/compare'
 import { removeFurniture, removePlaces, removeRoom, removeWall } from '../core/edit'
 import { FileError, clearLostLinks, exportHome, importHome, usedPhotos } from '../core/file'
 import { allClashes } from '../core/fit'
+import { join } from '../core/join'
 import { History } from '../core/history'
 import { holderOf, indexPlaces } from '../core/places'
 import { namedFaces } from '../core/rooms'
@@ -68,7 +69,7 @@ export const ui = reactive({
   save: 'saved' as SaveState,
   toast: null as { text: string; undo: boolean; at: number } | null,
   photo: null as { ids: string[]; at: number } | null,
-  dialog: null as 'homes' | 'fit' | 'circuits' | 'help' | 'floors' | 'import' | null,
+  dialog: null as 'homes' | 'fit' | 'circuits' | 'help' | 'floors' | 'import' | 'family' | 'clashes' | null,
   phone: false,
 })
 
@@ -106,6 +107,7 @@ const raw = () => toRaw(doc.home)
 // --- Changes, undo and saving ---
 
 export function commit(): void {
+  dragging = false
   clearLostLinks(doc.home)
   dropLost()
   touched.value++
@@ -119,7 +121,12 @@ export function edit<T>(change: (h: Home) => T): T {
   return r
 }
 /** Shows a change without a step in the undo list. Call commit at the end. */
-export function preview(change: (h: Home) => void): void { change(doc.home); touched.value++ }
+export function preview(change: (h: Home) => void): void { dragging = true; change(doc.home); touched.value++ }
+let dragging = false
+/** True while a drag is not finished. Nothing else may change the home then. */
+export const isDragging = () => dragging
+/** The shared home of a server listens here. Without a server nobody does. */
+export const hooks = { changed: () => {}, opened: () => {}, removing: async (_id: string) => {} }
 
 /** Forgets every choice whose target is gone, so that new records cannot point to it. */
 function dropLost() {
@@ -148,7 +155,7 @@ const wallShape = () => { const w = floor.value.walls.find(x => x.id === ui.wall
 export function undo() { const h = log.undo<Home>(); show(h); if (h) saveSoon() }
 export function redo() { const h = log.redo<Home>(); show(h); if (h) saveSoon() }
 /** Forgets a drag that was not finished. */
-export function cancelPreview() { show(log.current<Home>()) }
+export function cancelPreview() { dragging = false; show(log.current<Home>()) }
 
 let timer = 0
 let queue: Promise<unknown> = Promise.resolve()
@@ -160,6 +167,8 @@ let changes = 0
 let device = read('planta.device') ?? newDevice(true)
 let mark: Pick<Home, 'seen' | 'changed'> = { seen: {}, changed: '' }
 let savedSeen: Home['seen'] = {}
+/** The copy in the storage that this tab started from. */
+let savedCopy: Home | null = null
 let apart = false
 function newDevice(keep: boolean): string {
   const id = uid()
@@ -175,6 +184,7 @@ const snapshot = (): Home => ({ ...(JSON.parse(JSON.stringify(raw())) as Home), 
 function saveSoon() {
   changes++
   touch()
+  hooks.changed()
   if (ui.save === 'conflict') return
   if (ui.save !== 'memory') ui.save = 'saving'
   clearTimeout(timer)
@@ -189,7 +199,7 @@ export function saveNow(): Promise<unknown> {
     if (copy.id !== doc.home.id) return
     try {
       rev = await storage.save(copy, rev)
-      savedSeen = copy.seen
+      savedSeen = copy.seen; savedCopy = copy
       apart = false
       if (mine === changes && (ui.save === 'saving' || ui.save === 'error')) ui.save = 'saved'
     } catch (e) {
@@ -201,6 +211,56 @@ export function saveNow(): Promise<unknown> {
   return queue
 }
 
+// --- Joining with other copies ---
+
+/** Puts a joined copy on the screen. The undo list starts again, because its steps belong to the copy before. */
+function apply(h: Home, revision: number) {
+  const differs = contentOf(h) !== contentOf(snapshot())
+  rev = revision
+  mark = { seen: h.seen, changed: h.changed }
+  if (!differs) return
+  log = new History(h)
+  show(h)
+}
+/**
+ * The open home after everything is saved. When another tab saved in between, its changes are joined first.
+ * Null when the home is not here any more.
+ * `stored` is false when the storage does not have exactly this copy.
+ */
+export async function copyToJoin(me: string): Promise<{ home: Home; at: number; stored: boolean } | null> {
+  // A save without a change would look like new work to another tab.
+  if (ui.save === 'saved') await queue; else await saveNow()
+  const id = doc.home.id, found = await storage.load(id)
+  if (!found || doc.home.id !== id) return null
+  if (found.rev !== rev && savedCopy) {
+    const joined = join(savedCopy, snapshot(), found.home, { me, they: me }).home
+    savedCopy = found.home; savedSeen = found.home.seen
+    if (ui.save !== 'memory') ui.save = 'saved'
+    apply(joined, found.rev)
+    if (contentOf(joined) !== contentOf(found.home)) { changes++; touch(); if (ui.save !== 'memory') ui.save = 'saving'; await saveNow() }
+  }
+  return { home: snapshot(), at: changes, stored: isStored() }
+}
+const isStored = () => (ui.save as SaveState) === 'saved' || ui.save === 'memory'
+/** Takes the joined copy over. `from` is the copy that went into it. Returns false when it could not be stored. */
+export async function takeJoined(joined: Home, from: { home: Home; at: number }, me: string): Promise<boolean> {
+  if (doc.home.id !== joined.id) return false
+  // The person can have changed something while the server answered.
+  const next = changes === from.at ? joined : join(from.home, snapshot(), joined, { me, they: me }).home
+  apply(next, rev)
+  if (ui.save !== 'memory') ui.save = 'saving'
+  await saveNow()
+  return isStored()
+}
+export const readFileHere = (id: string) => storage.getPhoto(doc.home.id, id)
+export const filesHere = () => storage.listPhotos(doc.home.id)
+export async function storeFile(home: string, id: string, data: Blob) { await storage.putPhoto(home, id, data); forgetPhoto(`${home}/${id}`) }
+export const isHere = async (id: string) => (await storage.load(id).catch(() => null)) !== null
+export const storeHome = (h: Home) => storage.replace(h, new Map(), 0)
+export function saveHomeFile(h: Home, getFile: (id: string) => Promise<Blob | null>, label: string) {
+  return exportHome(h, getFile).then(({ parts }) => saveAs(new Blob(parts, { type: 'application/json' }), `${slug(h.name)}-${label}.planta.json`))
+}
+
 // --- Homes ---
 
 export const refreshHomes = async () => { homes.value = await storage.list() }
@@ -209,11 +269,12 @@ function begin(h: Home, revision: number) {
   rev = revision
   log = new History(h)
   mark = { seen: h.seen, changed: h.changed }
-  savedSeen = h.seen
+  savedSeen = h.seen; savedCopy = JSON.parse(JSON.stringify(h)) as Home; dragging = false
   Object.assign(ui, { sel: null, floorId: ([...h.floors].sort((a, b) => Math.abs(a.level) - Math.abs(b.level))[0]).id, open: null, thingId: null, moving: null, wallId: '', drill: null, routeId: null, query: '', tool: 'select', circuit: null, lent: false, careId: null })
   if (ui.save !== 'memory') ui.save = 'saved'
   show(h)
   write('planta.last', h.id)
+  hooks.opened()
 }
 export async function openHome(id: string): Promise<boolean> {
   await queue
@@ -242,6 +303,7 @@ async function canLeave(): Promise<boolean> {
 export async function switchHome(id: string) { if (await canLeave()) { await openHome(id); ui.dialog = null } }
 export async function deleteHome(id: string) {
   await queue
+  await hooks.removing(id)
   await storage.remove(id)
   await refreshHomes()
   if (id === doc.home.id) {

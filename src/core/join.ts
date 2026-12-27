@@ -101,14 +101,16 @@ export function join(base: Home | null, mine: Home, theirs: Home, who: { me: str
       break
     }
   }
+  // The connection can break after the other side got this same clash. It is not written down twice.
+  const fresh = found.filter(c => ![...theirs.clashes, ...mine.clashes].some(o => o.group === c.group && o.item === c.item && o.floor === c.floor && same(o.other, c.other)))
   // An older clash goes away when one side settled it.
   const old = byId(base?.clashes ?? []), mc = byId(mine.clashes), tc = byId(theirs.clashes)
-  home.clashes = [...new Map([...theirs.clashes, ...mine.clashes].map(c => [c.id, c])).values()].filter(c => (mc.has(c.id) && tc.has(c.id)) || !old.has(c.id)).concat(found)
+  home.clashes = [...new Map([...theirs.clashes, ...mine.clashes].map(c => [c.id, c])).values()].filter(c => (mc.has(c.id) && tc.has(c.id)) || !old.has(c.id)).concat(fresh)
   const plain = JSON.parse(JSON.stringify(home)) as Home
   clearLostLinks(plain)
   const used = usedPhotos(plain)
   plain.photos = plain.photos.filter(p => used.has(p.id) || mine.photos.some(q => q.id === p.id) || theirs.photos.some(q => q.id === p.id))
-  return { home: plain, clashes: found }
+  return { home: plain, clashes: fresh }
 }
 
 /** Ends a clash. 'other' puts the version that was set aside into the home. */

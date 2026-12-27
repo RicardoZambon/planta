@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { createHome, offerFile, problemText, setLang, tr, ui } from './app'
+import { shared } from './shared'
 import Icon from './Icon.vue'
 import Tape from './Tape.vue'
 const problem = ref('')
@@ -24,11 +25,12 @@ async function load(e: Event) {
     <div class="stack text">
       <h1>Planta</h1>
       <p class="lead">{{ tr('Desenhe sua casa, anote o que passa dentro das paredes e ache cada coisa guardada.', 'Draw your home, record what is inside the walls, and find every thing you keep.') }}</p>
-      <button class="main" @click="begin('empty')">{{ tr('Começar minha casa', 'Start my home') }}</button>
+      <button v-if="shared.server" class="main" @click="ui.dialog = 'family'">{{ shared.user ? tr('Abrir a casa compartilhada', 'Open the shared home') : tr('Entrar na casa compartilhada', 'Sign in to the shared home') }}</button>
+      <button :class="{ main: !shared.server }" @click="begin('empty')">{{ tr('Começar minha casa', 'Start my home') }}</button>
       <button @click="begin('demo')">{{ tr('Ver a casa de exemplo', 'See the example home') }}</button>
       <label class="file"><Icon name="image" />{{ tr('Abrir um arquivo exportado', 'Open an exported file') }}<input type="file" accept=".json,.txt,application/json,text/plain" @change="load" /></label>
       <p v-if="problem" class="bad">{{ problem }}</p>
-      <p class="small muted">{{ tr('Tudo fica neste aparelho. O Planta não envia nada para a internet. Exporte a casa de vez em quando, para ter uma cópia.', 'Everything stays on this device. Planta sends nothing to the internet. Export the home from time to time, to have a copy.') }}</p>
+      <p class="small muted">{{ shared.server ? tr('Uma casa fica só neste aparelho, até você tocar em Compartilhar. Então ela vai para o servidor da sua casa, e para nenhum outro lugar.', 'A home stays on this device until you tap Share. Then it goes to the server in your home, and nowhere else.') : tr('Tudo fica neste aparelho. O Planta não envia nada para a internet. Exporte a casa de vez em quando, para ter uma cópia.', 'Everything stays on this device. Planta sends nothing to the internet. Export the home from time to time, to have a copy.') }}</p>
       <button class="link" @click="setLang(ui.lang === 'pt' ? 'en' : 'pt')">{{ ui.lang === 'pt' ? 'English' : 'Português' }}</button>
     </div>
   </div>

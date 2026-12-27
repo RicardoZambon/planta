@@ -7,6 +7,8 @@ import { cross } from '../core/geometry'
 import { frameOf, fromWall, sToView, viewToS } from '../core/walls'
 import { floor, home, name, numText, select, tr, ui, wallFrom } from './app'
 import { howText } from './words'
+import { isOld, isShared, shared } from './shared'
+import { sharedText } from './sharedText'
 import NumField from './NumField.vue'
 import Sign from './Sign.vue'
 
@@ -78,6 +80,7 @@ const verdict = computed(() => {
         <div><h2>{{ verdict.head }}</h2><p>{{ verdict.text }}</p></div>
       </div>
       <p class="limits"><b>{{ tr('O Planta só conhece o que foi registrado.', 'Planta only knows what was recorded.') }}</b> {{ tr('Pode haver canos e fios que ninguém anotou. Confira com um detector antes de furar.', 'There can be pipes and wires that nobody wrote down. Check with a detector before you drill.') }}</p>
+      <p v-if="isShared" :class="isOld || shared.state !== 'ok' ? 'warn' : 'small muted'">{{ sharedText }}<template v-if="isOld"> {{ tr('Outra pessoa pode ter anotado um cano depois disso.', 'Another person can have recorded a pipe since then.') }}</template></p>
       <p v-if="waiting" class="warn">{{ tr('Há versões diferentes deste andar esperando uma escolha. A resposta conta os canos de todas elas.', 'Different versions of this floor wait for a choice. The answer counts the pipes of all of them.') }}</p>
       <p v-if="report.opening" class="warn">{{ { door: tr('Este ponto fica em uma porta.', 'This point is in a door.'), window: tr('Este ponto fica em uma janela.', 'This point is in a window.'), gap: tr('Este ponto fica em um vão.', 'This point is in an opening.') }[report.opening] }}</p>
       <p v-if="report.outside" class="warn">{{ tr('Este ponto fica fora da parede.', 'This point is outside the wall.') }}</p>

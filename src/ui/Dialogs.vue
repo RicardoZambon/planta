@@ -9,6 +9,10 @@ import { HOME_LIMIT, addFloor, canShare, cm, createHome, deleteHome, download, e
 import { installer, worksOffline } from './offline'
 import Icon from './Icon.vue'
 import ImportReview from './ImportReview.vue'
+import Clashes from './Clashes.vue'
+import Family from './Family.vue'
+import { isShared, shared } from './shared'
+import { sharedText } from './sharedText'
 import NumField from './NumField.vue'
 
 const box = ref<HTMLDialogElement>()
@@ -81,10 +85,11 @@ const dropFloor = () => { edit(h => removeFloor(h, floor.value.id)); ui.floorId 
       <template v-if="ui.dialog === 'homes'">
         <header class="row"><h2 class="grow">{{ tr('Sua casa', 'Your home') }}</h2><button class="bare" :aria-label="tr('Fechar', 'Close')" @click="close"><Icon name="close" /></button></header>
         <label><span>{{ tr('Nome', 'Name') }}</span><input :value="home.name" @change="e => edit(h => { h.name = val(e) })" /></label>
+        <div v-if="shared.server" class="stack" style="gap: 6px"><p v-if="isShared" class="small" :class="{ warn: shared.state !== 'ok' }">{{ sharedText }}</p><button class="main" @click="ui.dialog = 'family'">{{ isShared || !shared.user ? tr('Casa compartilhada e pessoas', 'Shared home and people') : tr('Compartilhar esta casa', 'Share this home') }}</button></div>
         <h3>{{ tr('Levar para outro aparelho, ou guardar uma cópia', 'Take it to another device, or keep a copy') }}</h3>
         <div class="row wrap"><button v-if="canShare" class="main grow" @click="share">{{ tr('Enviar o arquivo', 'Send the file') }}</button><button class="grow" :class="{ main: !canShare }" @click="download">{{ tr('Exportar em um arquivo', 'Export to one file') }}</button>
           <label class="file grow">{{ tr('Abrir um arquivo', 'Open a file') }}<input type="file" accept=".json,.txt,application/json,text/plain" @change="load" /></label></div>
-        <p class="small muted">{{ tr('Exporte aqui, mande o arquivo para você mesmo e abra no outro aparelho. O arquivo leva tudo, inclusive fotos e PDFs. Se a casa já estiver lá, o Planta mostra as diferenças antes de trocar. Os aparelhos não se atualizam sozinhos.', 'Export here, send the file to yourself, and open it on the other device. The file holds everything, photos and PDFs too. If the home is already there, Planta shows the differences before it replaces anything. The devices do not update each other.') }}</p>
+        <p class="small muted">{{ tr('Exporte aqui, mande o arquivo para você mesmo e abra no outro aparelho. O arquivo leva tudo, inclusive fotos e PDFs. Se a casa já estiver lá, o Planta mostra as diferenças antes de trocar. ' + (isShared ? '' : 'Os aparelhos não se atualizam sozinhos.'), 'Export here, send the file to yourself, and open it on the other device. The file holds everything, photos and PDFs too. If the home is already there, Planta shows the differences before it replaces anything. ' + (isShared ? '' : 'The devices do not update each other.')) }}</p>
         <div class="space"><div class="row"><b class="grow">{{ tr('Espaço dos arquivos', 'Space of the files') }}</b><span class="num">{{ megabytes(space.total) }} {{ tr('de', 'of') }} {{ megabytes(HOME_LIMIT) }}</span></div>
           <div class="bar" :class="{ low: spaceLow }"><i :style="{ width: Math.min(100, (space.total / HOME_LIMIT) * 100) + '%' }" /></div>
           <p class="small muted">{{ tr('Fotos', 'Photos') }}: {{ megabytes(space.photos) }}. PDF: {{ megabytes(space.pdfs) }}.<template v-if="space.quota"> {{ tr('Este navegador ainda aceita', 'This browser still takes') }} {{ megabytes(Math.max(0, space.quota - space.browser)) }}.</template></p>
@@ -103,6 +108,16 @@ const dropFloor = () => { edit(h => removeFloor(h, floor.value.id)); ui.floorId 
         <button v-if="installer" @click="install">{{ tr('Instalar como aplicativo', 'Install as an app') }}</button>
         <p v-else-if="apple && worksOffline" class="small muted">{{ tr('Para instalar: Compartilhar, depois Adicionar à Tela de Início. O aplicativo instalado começa vazio. Exporte a casa antes e abra o arquivo nele.', 'To install: Share, then Add to Home Screen. The installed app starts empty. Export the home first and open the file in it.') }}</p>
         <p class="small muted">Planta {{ version }}. {{ worksOffline ? tr('Abre também sem internet.', 'It also opens without a connection.') : '' }}</p>
+      </template>
+
+      <template v-if="ui.dialog === 'family'">
+        <header class="row"><h2 class="grow">{{ tr('Casa compartilhada', 'Shared home') }}</h2><button class="bare" :aria-label="tr('Fechar', 'Close')" @click="close"><Icon name="close" /></button></header>
+        <Family />
+      </template>
+
+      <template v-if="ui.dialog === 'clashes'">
+        <header class="row"><h2 class="grow">{{ tr('Mudanças em conflito', 'Changes in conflict') }}</h2><button class="bare" :aria-label="tr('Fechar', 'Close')" @click="close"><Icon name="close" /></button></header>
+        <Clashes />
       </template>
 
       <template v-if="ui.dialog === 'import'">
