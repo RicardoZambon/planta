@@ -12,7 +12,7 @@ h1, h2, h3 { font-family: var(--num); font-weight: 600; margin: 0; line-height: 
 h2 { font-size: 20px; } h3 { font-size: 15px; }
 p { margin: 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
-button { cursor: pointer; border: 1px solid var(--line); background: var(--paper); border-radius: 6px; padding: 7px 12px; min-height: 36px; }
+button { cursor: pointer; user-select: none; border: 1px solid var(--line); background: var(--paper); border-radius: 6px; padding: 7px 12px; min-height: 36px; }
 button:hover:not(:disabled) { border-color: var(--green); }
 button:disabled { opacity: .4; cursor: default; }
 button.main { background: var(--green); border-color: var(--green); color: #fff; }

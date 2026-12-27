@@ -49,7 +49,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => { watcher.disconnect(); window.removeEventListener('keydown', onKey) })
 watch(() => floor.value.id, () => { stopDraft(); fitView() })
-watch(() => ui.tool, () => stopDraft())
+watch(() => [ui.tool, ui.fresh], () => stopDraft())
 
 // --- Drawing state ---
 const cursor = ref<Vec | null>(null)
@@ -556,11 +556,11 @@ const hint = computed(() => {
     </svg>
 
     <div v-if="dimEdge" class="pop">
-      <NumField :label="tr('Medida de dentro', 'Inside measure')" :value="dimEdge.l" :min="1" @change="changeDim" />
+      <NumField :key="`${dim!.face}:${dim!.edge}`" focus :label="tr('Medida de dentro', 'Inside measure')" :value="dimEdge.l" :min="1" @enter="dim = null" @change="changeDim" />
       <label class="check"><input v-model="dim!.start" type="checkbox" /><span>{{ tr('Mover a parede do outro lado', 'Move the wall on the other side') }}</span></label>
       <button @click="dim = null">{{ tr('Pronto', 'Done') }}</button>
     </div>
-    <ToolOptions v-model:typed="typed" :hint="hint" :started="!!start" :measured="!!measure" @use="useTyped" @stop="stopDraft" />
+    <Teleport defer to="#tool-options" :disabled="ui.phone || !!ui.sel"><ToolOptions v-model:typed="typed" :class="{ aside: !ui.phone && !ui.sel }" :hint="hint" :started="!!start" :measured="!!measure" @use="useTyped" @stop="stopDraft" /></Teleport>
     <div class="zoom">
       <button :aria-label="tr('Aproximar', 'Zoom in')" @click="zoom(1.3)"><Icon name="plus" /></button>
       <button :aria-label="tr('Afastar', 'Zoom out')" @click="zoom(1 / 1.3)"><Icon name="minus" /></button>

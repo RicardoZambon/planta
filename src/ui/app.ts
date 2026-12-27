@@ -25,6 +25,8 @@ export const ui = reactive({
   ready: false,
   lang: (read('planta.lang') ?? (navigator.language.startsWith('pt') ? 'pt' : 'en')) as 'pt' | 'en',
   view: 'plan' as View,
+  /** Goes up each time a tool is chosen, so that a half-made drawing is dropped. */
+  fresh: 0,
   floorId: '',
   tool: 'select' as Tool,
   sel: null as Selection,
@@ -44,8 +46,8 @@ export const ui = reactive({
   routeId: null as string | null,
   on: 'wall' as 'wall' | 'floor' | 'ceiling',
   z: 30,
-  depth: 4 as number | null,
-  how: 'measured' as How,
+  depth: null as number | null,
+  how: 'guess' as How,
   // Wall view
   wallId: '',
   side: 'R' as Side,
@@ -302,6 +304,7 @@ export function select(type: NonNullable<Selection>['type'], id: string) { ui.se
 export function setTool(tool: Tool) {
   finishRoute()
   ui.tool = tool
+  ui.fresh++
   if (tool !== 'select') { ui.sel = null; ui.sheet = false }
 }
 

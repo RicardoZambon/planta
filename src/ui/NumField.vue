@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { parseLength } from '../core/units'
 import { numText, tr } from './app'
 
 /** A length in cm. The user can also write "3,5 m" or "35 mm". */
-const props = defineProps<{ label: string; value: number | null; min?: number; max?: number; empty?: string; unit?: string; plain?: boolean }>()
-const emit = defineEmits<{ change: [v: number]; clear: [] }>()
+const props = defineProps<{ label: string; value: number | null; min?: number; max?: number; empty?: string; unit?: string; plain?: boolean; focus?: boolean }>()
+const input = ref<HTMLInputElement>()
+onMounted(() => { if (props.focus) input.value?.focus() })
+const emit = defineEmits<{ change: [v: number]; clear: []; enter: [] }>()
 const text = ref('')
 const wrong = ref(false)
 const focused = ref(false)
@@ -22,7 +24,7 @@ function done() {
   text.value = numText(n)
 }
 function key(e: KeyboardEvent) {
-  if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+  if (e.key === 'Enter') { (e.target as HTMLInputElement).blur(); if (!wrong.value) emit('enter') }
   if (e.key === 'Escape') { fill(); (e.target as HTMLInputElement).blur() }
   e.stopPropagation()
 }
@@ -31,7 +33,7 @@ function key(e: KeyboardEvent) {
   <label>
     <span>{{ label }}</span>
     <span class="wrap" :class="{ wrong }">
-      <input v-model="text" class="num" inputmode="decimal" :placeholder="empty" :aria-invalid="wrong" @focus="focused = true; ($event.target as HTMLInputElement).select()" @blur="done" @keydown="key" />
+      <input ref="input" v-model="text" class="num" inputmode="decimal" :placeholder="empty" :aria-invalid="wrong" @focus="focused = true; ($event.target as HTMLInputElement).select()" @blur="done" @keydown="key" />
       <i v-if="unit !== ''">{{ unit ?? 'cm' }}</i>
     </span>
     <small v-if="wrong">{{ tr('Valor inválido', 'Not a valid value') }}<template v-if="min !== undefined">, {{ tr('mínimo', 'minimum') }} {{ numText(min) }}</template></small>

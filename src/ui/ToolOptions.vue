@@ -57,6 +57,7 @@ const size = (w: number, d: number) => 34 / Math.max(w, d)
         <NumField v-if="ui.on === 'wall' && !wallView" class="w90" :label="tr('Altura', 'Height')" :value="ui.z" :min="-100" :max="2000" @change="v => ui.z = v" />
         <NumField v-if="ui.on === 'wall' || wallView" class="w110" :label="tr('Profundidade', 'Depth')" :value="ui.depth" :min="0" :max="200" :empty="tr('não sei', 'unknown')" @change="v => ui.depth = v" @clear="ui.depth = null" />
         <label class="w150"><span>{{ tr('Como você sabe?', 'How do you know?') }}</span><select :value="ui.how" @change="e => ui.how = val(e) as How"><option v-for="h in HOWS" :key="h.how" :value="h.how">{{ tr(h.pt, h.en) }}</option></select></label>
+        <button v-if="electric && !home.circuits.length" @click="ui.dialog = 'circuits'">{{ tr('Criar um circuito', 'Create a circuit') }}</button>
         <label v-if="electric && home.circuits.length" class="w150"><span>{{ tr('Circuito', 'Circuit') }}</span><select :value="ui.circuit ?? ''" @change="e => ui.circuit = val(e) || null"><option value="">{{ tr('Nenhum', 'None') }}</option><option v-for="c in home.circuits" :key="c.id" :value="c.id">{{ c.name }}</option></select></label>
         <div v-if="heights.length && ui.on === 'wall' && !wallView" class="usual"><span class="label">{{ tr('Alturas comuns, não são norma', 'Usual heights, not a rule') }}</span><div class="row"><button v-for="h in heights" :key="h.z" :class="{ on: ui.z === h.z }" @click="ui.z = h.z">{{ name(h) }} {{ h.z }}</button></div></div>
       </template>
@@ -77,5 +78,8 @@ const size = (w: number, d: number) => 34 / Math.max(w, d)
 .tiles button.on { background: var(--green2); color: var(--ink); border-color: var(--green); }
 .usual .row { gap: 4px; flex-wrap: wrap; } .usual button { padding: 4px 8px; }
 .x { position: absolute; right: 6px; bottom: 9px; padding: 6px; }
+.aside { position: relative; inset: auto; max-width: none; border: 0; box-shadow: none; border-radius: 0; }
+.aside .line { flex-direction: column; align-items: stretch; padding: 0; gap: 14px; } .aside .hint { align-self: start; padding-right: 34px; font-size: 16px; } .aside .tiles + .line { margin-top: 14px; }
+.aside .tiles { display: grid; grid-template-columns: repeat(3, 1fr); padding: 0; } .aside .w90, .aside .w110, .aside .w150 { width: 100%; } .aside .x { top: -6px; right: -6px; bottom: auto; } .aside .tiles ~ .line .x { display: none; }
 @media (max-width: 760px) { .options { left: 8px; right: 8px; top: 8px; max-width: none; } .line { gap: 8px; padding: 8px 44px 8px 10px; } .hint { min-width: 100%; font-size: 14px; } .tiles button { flex-basis: 76px; } }
 </style>

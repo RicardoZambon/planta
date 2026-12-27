@@ -35,6 +35,8 @@ onMounted(() => window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase()
   if (k === 'z') { if (e.shiftKey) redo(); else undo(); e.preventDefault() } else if (k === 'y') { redo(); e.preventDefault() }
 }))
+/** On a wide screen the options of a drawing tool take the place of the details. */
+const toolOpen = computed(() => !ui.phone && ui.view === 'plan' && ui.tool !== 'select' && ui.tool !== 'drill' && !ui.sel)
 const saveText = computed(() => ({ saved: tr('Salvo neste aparelho', 'Saved on this device'), saving: tr('Salvando…', 'Saving…'), error: tr('Não salvou', 'Not saved'), conflict: tr('Aberto em outra aba', 'Open in another tab'), memory: tr('Este navegador não salva', 'This browser does not save') }[ui.save]))
 function dropPhoto() {
   const p = ui.photo
@@ -70,7 +72,7 @@ function dropPhoto() {
       <ThingsView v-else />
       <Layers v-if="ui.showLayers && ui.view !== 'things'" />
     </main>
-    <aside v-if="panel" class="panel" :aria-label="tr('Detalhes', 'Details')"><Inspector :key="ui.sel?.id ?? floor.id" /></aside>
+    <aside v-if="panel" class="panel" :aria-label="tr('Detalhes', 'Details')"><div id="tool-options"></div><Inspector v-if="!toolOpen" :key="ui.sel?.id ?? floor.id" /></aside>
     <nav v-if="ui.phone" class="tabs"><button v-for="v in views" :key="v.view" class="bare" :class="{ on: ui.view === v.view }" :aria-current="ui.view === v.view" @click="go(v.view)"><Icon :name="v.icon" :size="22" /><span>{{ v.text }}</span></button></nav>
   </div>
   <Dialogs />
@@ -90,7 +92,7 @@ function dropPhoto() {
 .homebtn { display: flex; gap: 8px; align-items: center; padding: 6px 8px; font-family: var(--num); font-size: 18px; font-weight: 600; min-width: 0; } .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
 .floorbtn { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
 .find { flex: 1; min-width: 120px; max-width: 460px; margin: 0 auto; } .sq { padding: 0; width: 38px; height: 38px; display: grid; place-items: center; flex: none; }
-.save { white-space: nowrap; color: var(--ink2); } .save.error, .save.conflict, .save.memory { color: var(--brick); font-weight: 600; }
+.save { min-width: 128px; white-space: nowrap; color: var(--ink2); } .save.error, .save.conflict, .save.memory { color: var(--brick); font-weight: 600; }
 .strip { grid-area: strip; }
 .rail { grid-area: rail; width: 84px; background: var(--paper); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 8px 6px; gap: 3px; overflow: auto; }
 .rail button { border-color: transparent; padding: 7px 2px; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 12px; line-height: 1.15; }
