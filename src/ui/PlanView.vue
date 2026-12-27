@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { Floor, Furniture, InWall, Opening, Spot, Vec } from '../core/types'
 import { inWall, uid } from '../core/types'
 import { furnitureKind, layerOf, pointStyle } from '../core/catalog'
-import { addRoomRect, addWall, moveNode, moveWall, routeStep, setEdgeLength } from '../core/edit'
+import { addRoomRect, addWall, joinCircuit, moveNode, moveWall, routeStep, setEdgeLength } from '../core/edit'
 import { doorSweep } from '../core/fit'
 import { dist, dot, mul, sub, unit, add } from '../core/geometry'
 import { snapAlong, snapFurniture, snapPoint, snapRoomCorner, type Snap } from '../core/snap'
@@ -131,7 +131,7 @@ function click(p: Vec) {
   } else if (ui.tool === 'point') {
     const at = spotAt(p), k = pointStyle(ui.pointKind)
     if (!at) { say(tr('Clique perto de uma parede.', 'Click near a wall.')); return }
-    const o = { id: uid(), kind: k.kind, name: '', layer: k.layer, at, w: k.w, h: k.h, circuit: ui.circuit, source: { how: ui.how, note: '' }, photos: [] }
+    const o = { id: uid(), kind: k.kind, name: '', layer: k.layer, at, w: k.w, h: k.h, circuit: k.layer === 'conduit' ? ui.circuit : null, source: { how: ui.how, note: '' }, photos: [] }
     edit(() => f.points.push(o))
   } else if (ui.tool === 'route') {
     const at = spotAt(p)
@@ -150,6 +150,7 @@ function addToRoute(at: Spot) {
       r = f.routes[f.routes.length - 1]
     }
     r.points.push(...routeStep(f, r.points.at(-1) ?? null, at).map(p => ({ ...p })))
+    joinCircuit(f, r)
   })
 }
 function finishWall(end: Vec, closes: boolean) {

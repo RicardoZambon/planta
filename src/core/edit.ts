@@ -1,4 +1,4 @@
-import type { Floor, Home, InWall, Opening, Parent, Spot, Vec, Wall } from './types'
+import type { Floor, Home, InWall, Opening, Parent, Route, Spot, Vec, Wall } from './types'
 import { inWall, uid } from './types'
 import { add, cross, dist, dot, len, mul, nearestOnSegment, sub, unit } from './geometry'
 import { JOIN, frameOf, fromWall, other, resolveSpot, toFree, toWall, type Frame } from './walls'
@@ -284,4 +284,15 @@ export function routeStep(floor: Floor, prev: Spot | null, next: Spot): Spot[] {
   if (inWall(prev) && !inWall(next)) return Math.abs(prev.z - next.z) > 1 ? [{ ...prev, z: next.z }, next] : [next]
   if (!inWall(prev) && inWall(next)) return Math.abs(prev.z - next.z) > 1 ? [{ ...next, z: prev.z }, next] : [next]
   return [next]
+}
+
+/** Sockets and boxes that a conduit touches take its circuit, if they had none. */
+export function joinCircuit(f: Floor, r: Route) {
+  if (r.kind !== 'conduit' || !r.circuit) return
+  for (const p of f.points) {
+    if (p.layer !== 'conduit' || p.circuit) continue
+    const a = p.at
+    if (r.points.some(q => inWall(a) ? inWall(q) && q.wall === a.wall && Math.abs(q.s - a.s) < 0.5 && Math.abs(q.z - a.z) < 0.5
+      : !inWall(q) && Math.hypot(q.x - a.x, q.y - a.y, q.z - a.z) < 0.5)) p.circuit = r.circuit
+  }
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Parent, PlaceKind } from '../core/types'
 import { uid } from '../core/types'
 import { PLACE_KINDS, furnitureKind } from '../core/catalog'
@@ -70,6 +70,9 @@ const back = () => {
 const openFound = (f: (typeof results.value)[number]) => { if (f.type === 'thing') ui.thingId = f.id; else openParent({ t: f.type, id: f.id }) }
 const title = computed(() => thing.value?.name ?? (ui.query ? tr('Resultados', 'Results') : ui.lent ? tr('Emprestadas', 'Lent things') : steps.value.at(-1)?.name ?? tr('Onde estão as coisas', 'Where things are')))
 const symbol = (k: string, w: number, d: number) => ({ ...planSymbol(k, w, d), s: 40 / Math.max(w, d) })
+/** Decided once for each piece of furniture, so that the section stays open while parts are added. */
+const divide = ref(false)
+watch(() => furniture.value?.id, id => { divide.value = !!id && !kids.value.length }, { immediate: true })
 </script>
 <template>
   <div class="things">
@@ -123,7 +126,7 @@ const symbol = (k: string, w: number, d: number) => ({ ...planSymbol(k, w, d), s
           <form class="row add" @submit.prevent="add"><input v-model="fresh" :placeholder="tr('Guardar aqui: nome da coisa', 'Store here: name of the thing')" :aria-label="tr('Nome da coisa nova', 'Name of the new thing')" @keydown.stop /><button class="main" :disabled="!fresh.trim()">{{ tr('Guardar', 'Store') }}</button></form>
         </div>
 
-        <details :open="!!furniture && !kids.length"><summary>{{ furniture ? tr('Dividir por dentro', 'Divide the inside') : tr('Criar um lugar aqui dentro', 'Make a place in here') }}</summary>
+        <details :key="furniture?.id ?? place?.id" :open="divide"><summary>{{ furniture ? tr('Dividir por dentro', 'Divide the inside') : tr('Criar um lugar aqui dentro', 'Make a place in here') }}</summary>
           <div class="row wrap" style="padding-top: 8px"><button v-for="k in PLACE_KINDS.filter(k => furniture || k.kind === 'box' || ((k.kind === 'drawer' || k.kind === 'shelf') && !room))" :key="k.kind" @click="addPlace(k.kind)">+ {{ name(k) }}</button></div></details>
 
         <details v-if="place" :key="place.id"><summary>{{ tr('Editar este lugar', 'Edit this place') }}</summary>

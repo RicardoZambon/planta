@@ -4,7 +4,7 @@ import type { InWall, Side, Spot, Vec, Wall } from '../core/types'
 import { inWall, uid } from '../core/types'
 import { layerOf, pointStyle } from '../core/catalog'
 import { MARGIN, checkDrill, wallElements, type WallElement } from '../core/drill'
-import { routeStep } from '../core/edit'
+import { joinCircuit, routeStep } from '../core/edit'
 import { footprint } from '../core/fit'
 import { snapAlong } from '../core/snap'
 import { faceSpans, frameOf, openingsOf, resolveSpot, sToView, spanAt, toWall, viewToS, wallHeight, wallOutline } from '../core/walls'
@@ -178,6 +178,7 @@ function up(e: PointerEvent) {
       ui.routeId = id; r = f.routes[f.routes.length - 1]
     }
     r.points.push(...routeStep(f, r.points.at(-1) ?? null, spot).map(x => ({ ...x })))
+    joinCircuit(f, r)
   })
 }
 function wheel(e: WheelEvent) {

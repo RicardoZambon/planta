@@ -186,7 +186,7 @@ export async function deleteHome(id: string) {
   await refreshHomes()
   if (id === doc.home.id) {
     if (homes.value[0]) await openHome(homes.value[0].id)
-    else ui.ready = false
+    else { ui.ready = false; ui.dialog = null }
   }
 }
 
@@ -305,6 +305,7 @@ export function setTool(tool: Tool) {
   finishRoute()
   ui.tool = tool
   ui.fresh++
+  if (tool === 'select') ui.circuit = null
   if (tool !== 'select') { ui.sel = null; ui.sheet = false }
 }
 
