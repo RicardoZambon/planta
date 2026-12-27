@@ -165,7 +165,7 @@ describe('furniture', () => {
     const ok = fitInRoom(f, face, { w: 180, d: 60, h: 220 })
     expect(ok.result).toBe('wall'); expect(ok.throughDoor).toBe(true)
     expect(clashesOf(f, furniture({ w: 180, d: 60, h: 220, ...ok.spot! }))).toEqual([])
-    expect(fitInRoom(f, face, { w: 390, d: 60, h: 220 }).result).toBe('wall'); expect(fitInRoom(f, face, { w: 393, d: 60, h: 220 }).result).not.toBe('wall')
+    expect(fitInRoom(f, face, { w: 390, d: 60, h: 220 }).result).toBe('wall'); expect(fitInRoom(f, face, { w: 391, d: 60, h: 220 }).result).toBe('no'); expect(fitInRoom(f, face, { w: 391, d: 291, h: 50 }).result).toBe('no')
     expect(fitInRoom(f, face, { w: 180, d: 60, h: 270 })).toMatchObject({ result: 'no', tooTall: true })
     expect(fitInRoom(f, face, { w: 180, d: 60, h: 255 }).cannotTilt).toBe(true); expect(fitInRoom(f, face, { w: 180, d: 60, h: 220 }).cannotTilt).toBe(false)
     expect(fitInRoom(f, face, { w: 180, d: 90, h: 220 }).throughDoor).toBe(false)

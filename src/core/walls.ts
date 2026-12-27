@@ -44,7 +44,7 @@ export interface Resolved extends Vec3 {
 
 /** The position on the plan, with z above this floor. Null when its wall does not exist. */
 export function resolveSpot(floor: Floor, spot: Spot): Resolved | null {
-  if (!inWall(spot)) return { x: spot.x, y: spot.y, z: spot.z, spread: 0 }
+  if (!inWall(spot)) return { x: spot.x, y: spot.y, z: spot.z, spread: spot.spread ?? 0 }
   const w = floor.walls.find(v => v.id === spot.wall)
   if (!w) return null
   const f = frameOf(w)
@@ -54,7 +54,7 @@ export function resolveSpot(floor: Floor, spot: Spot): Resolved | null {
 
 export function toFree(floor: Floor, spot: Spot): Free | null {
   const r = resolveSpot(floor, spot)
-  return r && { x: r.x, y: r.y, z: r.z }
+  return r && { x: r.x, y: r.y, z: r.z, ...(r.spread ? { spread: r.spread } : {}) }
 }
 
 export interface Outline {
@@ -138,7 +138,7 @@ export function faceSpans(floor: Pick<Floor, 'walls'>, w: Wall, side: Side): Spa
   const f = frameOf(w)
   const out = wallOutline(floor, w)[side]
   if (out[1] - out[0] < 0.1) return []
-  const level = (side === 'L' ? 1 : -1) * (f.half + 0.5)
+  const level = (side === 'L' ? 1 : -1) * (f.half + 0.05)
   const cuts: [number, number][] = []
   for (const v of floor.walls) {
     if (v.id === w.id) continue

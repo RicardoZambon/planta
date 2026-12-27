@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { faceSpans, frameOf, fromWall, sToView, solidParts, toWall, wallOutline } from '../src/core/walls.ts'
 import { findFaces, namedFaces } from '../src/core/rooms.ts'
-import { addRoomRect, addWall, moveNode, moveWall, removeWall, routeStep, setEdgeLength, splitWall } from '../src/core/edit.ts'
+import { addRoomRect, addWall, moveNode, moveWall, removeWall, routeStep, setEdgeLength, setThickness, splitWall } from '../src/core/edit.ts'
 import { resolveSpot } from '../src/core/walls.ts'
-import type { InWall, Opening } from '../src/core/types.ts'
+import type { Floor, InWall, Opening } from '../src/core/types.ts'
 import { box, floorOf, near, wall } from './helpers.ts'
 
 const door = (o: Partial<Opening> = {}): Opening => ({ id: 'd', wall: 'n', kind: 'door', s: 100, w: 80, h: 210, sill: 0, hinge: 'a', swing: 'R', sliding: false, ...o })
@@ -181,5 +181,27 @@ describe('route steps', () => {
     const steps = routeStep(f, spot({ z: 110 }), { x: 200, y: 150, z: 265 })
     expect(steps[0]).toMatchObject({ wall: 'n', s: 100, z: 265 })
     expect(routeStep(f, { x: 200, y: 150, z: 265 }, spot({ z: 110 }))[0]).toMatchObject({ wall: 'n', s: 100, z: 265 })
+  })
+})
+
+describe('corners', () => {
+  const pipe = (s: number) => ({ id: `r${s}`, kind: 'cold' as const, name: '', diameter: 2, circuit: null, source: { how: 'measured' as const, note: '' }, photos: [], points: [0, 200].map(z => ({ wall: 'n', s, z, side: 'R' as const, depth: 3 })) })
+  const gaps = (f: Floor, s: number) => { const [v] = faceSpans(f, f.walls[0], 'R'); return [s - v.from, v.to - s] }
+  it('keeps the distance to the nearest corner when a wall gets thicker', () => {
+    const f = box(); f.routes = [pipe(55), pipe(350)]
+    const at = (i: number) => (f.routes[i].points[0] as { s: number }).s
+    const w = f.walls.find(x => x.id === 'w')!, left = Math.min(...gaps(f, at(0))), right = Math.min(...gaps(f, at(1)))
+    expect(setThickness(f, w, 25)).toBe(2)
+    expect(Math.min(...gaps(f, at(0)))).toBeCloseTo(left); expect(Math.min(...gaps(f, at(1)))).toBeCloseTo(right)
+  })
+  it('does not put a corner on the other end of its wall', () => {
+    const f = box(), before = JSON.stringify(f)
+    moveNode(f, { x: 400, y: 0 }, { x: 0, y: 0 })
+    expect(JSON.stringify(f)).toBe(before)
+  })
+  it('measures from the true corner of slanted walls', () => {
+    // Inside corner of a 45 degree joint, for walls of 10 cm: half * tan(67.5 degrees) from the centre lines.
+    const f = floorOf(wall('n', 0, 0, 400, 0), wall('d', 0, 0, 300, 300))
+    expect(faceSpans(f, f.walls[0], 'L').concat(faceSpans(f, f.walls[0], 'R')).some(v => Math.abs(v.from - 5 * Math.tan((67.5 * Math.PI) / 180)) < 0.06)).toBe(true)
   })
 })

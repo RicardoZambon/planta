@@ -1,6 +1,6 @@
-import type { Floor, Home, How, PointKind, RouteKind, Side, Source, Vec, Wall } from './types'
+import type { Floor, Home, How, PointKind, RouteKind, Side, Source, Wall } from './types'
 import { inWall } from './types'
-import { clipByValue, dot, mul, nearestOnSegment } from './geometry'
+import { clipByValue, dot, nearestOnSegment } from './geometry'
 import { depthToQ, faceSpans, frameOf, openingsOf, qToDepth, resolveSpot, spanAt, toWall, wallHeight, wallOutline, type Span } from './walls'
 
 /**
@@ -12,13 +12,19 @@ export const MARGIN: Record<How, number> = { measured: 3, photo: 6, project: 15,
 export const LIST_REACH = 50
 /** Boxes go about this deep into the wall. */
 const BOX_DEPTH = 6
+/** A route that ends this near to a box goes into it. */
+const FEED = 5
 
 /** The height of a floor above the ground floor. */
 export function elevation(home: Pick<Home, 'floors'>, floor: Floor): number {
   const sorted = [...home.floors].sort((a, b) => a.level - b.level)
   const at = new Map<string, number>()
   let z = 0
-  for (const f of sorted) { at.set(f.id, z); z += f.height + f.slab }
+  sorted.forEach((f, i) => {
+    at.set(f.id, z)
+    // A level that is not on the plan still takes space. It counts as high as the floor below it.
+    z += (f.height + f.slab) * Math.max(1, (sorted[i + 1]?.level ?? 0) - f.level)
+  })
   const zero = sorted.find(f => f.level >= 0) ?? sorted[0]
   return (at.get(floor.id) ?? 0) - (at.get(zero.id) ?? 0)
 }
@@ -70,10 +76,10 @@ export function wallElements(home: Pick<Home, 'floors'>, floor: Floor, wall: Wal
       const pts = r.points.map(p => {
         const at = resolveSpot(fl, p)
         if (!at) return null
-        const n = inWall(p) ? normal(fl, p.wall)!.n : { x: 0, y: 0 }
+        const n = inWall(p) ? normal(fl, p.wall)!.n : null
         const c = toWall(f, at)
         const v: SZQ = { s: c.s, q: c.q, z: at.z + dz }
-        return { v, es: Math.abs(dot(mul(n, at.spread), f.u)), eq: Math.abs(dot(mul(n, at.spread), f.n)), own: fl === floor && inWall(p) && p.wall === wall.id, open: at.spread > 0 }
+        return { v, es: at.spread * (n ? Math.abs(dot(n, f.u)) : 1), eq: at.spread * (n ? Math.abs(dot(n, f.n)) : 1), own: fl === floor && inWall(p) && p.wall === wall.id, open: at.spread > 0 }
       }).filter(p => p !== null)
       const lines: [SZQ, SZQ][] = []
       let extra = 0, known = true, inside = false
@@ -137,6 +143,24 @@ export function nearestOn(e: WallElement, s: number, z: number): { s: number; z:
   return best
 }
 
+/** The recorded places across the wall, for all parts of an element within `reach` of a point. The nearest place is always in. */
+function acrossNear(e: WallElement, s: number, z: number, reach: number): number[] {
+  if (!e.q) return []
+  if (e.box) return e.q
+  const out: number[] = []
+  for (const [a, b] of e.lines) {
+    const ds = b.s - a.s, dz = b.z - a.z, l2 = ds * ds + dz * dz
+    if (l2 < 1e-9) { if (Math.hypot(a.s - s, a.z - z) <= reach) out.push(a.q, b.q); continue }
+    const mid = ((s - a.s) * ds + (z - a.z) * dz) / l2
+    const off = Math.hypot(a.s + ds * mid - s, a.z + dz * mid - z)
+    if (off > reach) continue
+    const half = Math.sqrt((reach * reach - off * off) / l2)
+    const t0 = Math.max(0, mid - half), t1 = Math.min(1, mid + half)
+    if (t0 <= t1) out.push(a.q + (b.q - a.q) * t0, a.q + (b.q - a.q) * t1)
+  }
+  return out
+}
+
 export type Level = 'hit' | 'close' | 'near'
 export interface Finding {
   element: WallElement
@@ -153,6 +177,8 @@ export interface Finding {
   depth: number | null
   /** True when the drill gets to that depth, with the margin. Null when the depth is not known. */
   reaches: boolean | null
+  /** Every circuit that can be in this element. A box can hold wires of many circuits. Null is a wire without a recorded circuit. */
+  circuits: (string | null)[]
 }
 /** A box or a tap whose pipe or conduit is not recorded. */
 export interface Unrecorded { element: WallElement; dx: number }
@@ -187,7 +213,9 @@ export function checkDrill(home: Pick<Home, 'floors'>, floor: Floor, wall: Wall,
     if (clear > Math.max(LIST_REACH, margin)) continue
     let depth: number | null = null
     if (element.q) {
-      const ds = (at.q === null ? element.q : [at.q, at.q]).map(q => qToDepth(f.half, input.side, q))
+      // A route can change its depth near the hole. The part nearest to the person counts.
+      const reach = Math.max(bit + element.radius + element.extra + margin, at.edge + element.radius) + 1e-6
+      const ds = acrossNear(element, input.s, input.z, reach).map(q => qToDepth(f.half, input.side, q))
       depth = down(Math.min(...ds) - element.radius)
     }
     findings.push({
@@ -196,6 +224,7 @@ export function checkDrill(home: Pick<Home, 'floors'>, floor: Floor, wall: Wall,
       at: { s: at.s, z: at.z },
       dx: (at.s - input.s) * (input.side === 'R' ? 1 : -1), dz: at.z - input.z,
       depth, reaches: depth === null ? null : input.depth >= depth - margin,
+      circuits: circuitsOf(element, elements),
     })
   }
   const rank = { hit: 0, close: 1, near: 2 }
@@ -205,7 +234,7 @@ export function checkDrill(home: Pick<Home, 'floors'>, floor: Floor, wall: Wall,
   for (const e of elements) {
     if (e.type !== 'point' || !e.box || !e.inside || e.pointKind === 'drain') continue
     const box = e.box
-    const fed = elements.some(r => r.type === 'route' && sameUse(r.layer, e.layer) && r.lines.some(([a, b]) => touchesBox(a, b, box, 10)))
+    const fed = elements.some(r => r.type === 'route' && sameUse(r.layer, e.layer) && endsAtBox(r, box))
     if (fed) continue
     const reach = (box.s1 - box.s0) / 2 + 10
     const mid = (box.s0 + box.s1) / 2
@@ -227,10 +256,13 @@ export function checkDrill(home: Pick<Home, 'floors'>, floor: Floor, wall: Wall,
 const sameUse = (a: RouteKind, b: RouteKind) => a === b || (isWater(a) && isWater(b))
 const isWater = (k: RouteKind) => k === 'cold' || k === 'hot'
 
-function touchesBox(a: SZ, b: SZ, box: { s0: number; s1: number; z0: number; z1: number }, reach: number): boolean {
-  // The box and the line are close when the line passes near the centre or a corner, or ends near the box.
-  const p: Vec = { x: a.s, y: a.z }, q: Vec = { x: b.s, y: b.z }
-  const spots: Vec[] = [{ x: (box.s0 + box.s1) / 2, y: (box.z0 + box.z1) / 2 }, { x: box.s0, y: box.z0 }, { x: box.s1, y: box.z0 }, { x: box.s0, y: box.z1 }, { x: box.s1, y: box.z1 }]
-  if (spots.some(v => nearestOnSegment(v, p, q).d <= reach)) return true
-  return [p, q].some(v => Math.hypot(Math.max(box.s0 - v.x, 0, v.x - box.s1), Math.max(box.z0 - v.y, 0, v.y - box.z1)) <= reach)
+/** A route feeds a box only with an end or a corner at it. One that passes by does not. */
+function endsAtBox(r: WallElement, box: NonNullable<WallElement['box']>): boolean {
+  return r.lines.some(l => l.some(v => Math.hypot(Math.max(box.s0 - v.s, 0, v.s - box.s1), Math.max(box.z0 - v.z, 0, v.z - box.z1)) <= FEED))
+}
+
+function circuitsOf(e: WallElement, all: WallElement[]): (string | null)[] {
+  const box = e.box
+  const joined = box && e.layer === 'conduit' ? all.filter(r => r.type === 'route' && r.layer === 'conduit' && endsAtBox(r, box)).map(r => r.circuit) : []
+  return [...new Set([...(e.circuit || !joined.length ? [e.circuit] : []), ...joined])]
 }

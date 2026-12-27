@@ -36,8 +36,4 @@ export class History {
     this.now = s
     return JSON.parse(s) as T
   }
-  /** Every photo id that a kept state can still need. */
-  mentions(id: string): boolean {
-    return [this.now, ...this.past, ...this.future].some(s => s.includes(id))
-  }
 }

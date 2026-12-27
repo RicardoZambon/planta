@@ -76,7 +76,7 @@ const vec = (v: unknown, where: string): Vec => (isRaw(v) ? { x: num(v.x, `${whe
 const spot = (v: unknown, w: string): Spot => {
   if (!isRaw(v)) return bad(w)
   if ('wall' in v) return { wall: id(v.wall, w), s: num(v.s, `${w}.s`), z: num(v.z, `${w}.z`), side: one(v.side, ['L', 'R'], `${w}.side`), depth: maybe(v.depth, d => num(d, `${w}.depth`)) }
-  return { ...vec(v, w), z: num(v.z, `${w}.z`) }
+  return { ...vec(v, w), z: num(v.z, `${w}.z`), ...(v.spread ? { spread: num(v.spread, `${w}.spread`, 0) } : {}) }
 }
 const source = (v: unknown, w: string): Source =>
   isRaw(v) ? { how: one(v.how, ['measured', 'photo', 'project', 'guess'], `${w}.how`), note: text(v.note) } : bad(w)
@@ -121,7 +121,7 @@ const readFloor = (f: Raw, w: string): Floor => ({
 })
 
 /** Checks a home and returns a clean copy. It throws when a value is wrong. */
-export function readHome(raw: unknown): Home {
+export function readHome(raw: unknown, repair = false): Home {
   if (!isRaw(raw)) return bad('home')
   const home: Home = {
     id: id(raw.id, 'home.id'), name: text(raw.name),
@@ -138,8 +138,30 @@ export function readHome(raw: unknown): Home {
     photos: list(raw.photos, 'photos', (x, p): PhotoInfo => ({ id: id(x.id, p), name: text(x.name), mime: str(x.mime, `${p}.mime`), w: num(x.w, `${p}.w`, 0), h: num(x.h, `${p}.h`, 0), added: text(x.added) })),
   }
   if (!home.floors.length) bad('floors')
+  if (repair) clearLostLinks(home)
   checkLinks(home)
   return home
+}
+
+/**
+ * Clears links to things that are gone: circuits, places, rooms and furniture. Nothing else is lost.
+ * The app runs it after each change, so that a home that cannot be opened is never saved.
+ * Returns how many links it cleared.
+ */
+export function clearLostLinks(home: Home): number {
+  let n = 0
+  const circuits = new Set(home.circuits.map(c => c.id))
+  for (const f of home.floors) for (const e of [...f.routes, ...f.points]) if (e.circuit && !circuits.has(e.circuit)) { e.circuit = null; n++ }
+  const holders = new Set(home.floors.flatMap(f => [...f.rooms.map(r => `room ${r.id}`), ...f.furniture.map(x => `furniture ${x.id}`)]))
+  for (let size = -1; size !== home.places.length;) {
+    size = home.places.length
+    const places = new Set(home.places.map(p => p.id))
+    const known = (p: Parent) => (p.t === 'place' ? places.has(p.id) : holders.has(`${p.t} ${p.id}`))
+    if (home.places.some(p => !known(p.parent))) home.places = home.places.filter(p => known(p.parent))
+    else for (const t of home.things) if (t.at && !known(t.at)) { t.at = null; n++ }
+    n += size - home.places.length
+  }
+  return n
 }
 
 /** A link to a missing element means that the file is damaged. Say it, and do not drop data in silence. */

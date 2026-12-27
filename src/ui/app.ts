@@ -4,7 +4,7 @@ import { inWall, newFloor, newHome, uid } from '../core/types'
 import { LAYERS } from '../core/catalog'
 import { demoHome } from '../core/demo'
 import { removeFurniture, removePlaces, removeRoom, removeWall } from '../core/edit'
-import { FileError, exportHome, importHome, usedPhotos } from '../core/file'
+import { FileError, clearLostLinks, exportHome, importHome, usedPhotos } from '../core/file'
 import { allClashes } from '../core/fit'
 import { History } from '../core/history'
 import { holderOf, indexPlaces } from '../core/places'
@@ -98,6 +98,8 @@ const raw = () => toRaw(doc.home)
 // --- Changes, undo and saving ---
 
 export function commit(): void {
+  clearLostLinks(doc.home)
+  dropLost()
   touched.value++
   if (!log.push(raw())) return
   steps.value++
@@ -111,6 +113,16 @@ export function edit<T>(change: (h: Home) => T): T {
 /** Shows a change without a step in the undo list. Call commit at the end. */
 export function preview(change: (h: Home) => void): void { change(doc.home); touched.value++ }
 
+/** Forgets every choice whose target is gone, so that new records cannot point to it. */
+function dropLost() {
+  const h = doc.home, has = (l: { id: string }[], id: string) => l.some(x => x.id === id)
+  if (ui.circuit && !has(h.circuits, ui.circuit)) ui.circuit = null
+  const o = ui.open
+  if (o && !(o.t === 'place' ? has(h.places, o.id) : h.floors.some(f => has(o.t === 'room' ? f.rooms : f.furniture, o.id)))) ui.open = null
+  if (ui.moving && !has(ui.moving.type === 'thing' ? h.things : h.places, ui.moving.id)) ui.moving = null
+  if (ui.thingId && !has(h.things, ui.thingId)) ui.thingId = null
+}
+
 function show(h: Home | null) {
   if (!h) return
   doc.home = h
@@ -118,7 +130,7 @@ function show(h: Home | null) {
   if (!h.floors.some(f => f.id === ui.floorId)) ui.floorId = h.floors[0].id
   if (ui.sel && ui.sel.type !== 'image' && !selected.value) ui.sel = null
   if (ui.routeId && !floor.value.routes.some(r => r.id === ui.routeId)) ui.routeId = null
-  if (ui.thingId && !h.things.some(x => x.id === ui.thingId)) ui.thingId = null
+  dropLost()
   if (!floor.value.walls.some(w => w.id === ui.wallId)) ui.drill = null
 }
 export function undo() { const h = log.undo<Home>(); show(h); if (h) saveSoon() }
@@ -128,7 +140,10 @@ export function cancelPreview() { show(log.current<Home>()) }
 
 let timer = 0
 let queue: Promise<unknown> = Promise.resolve()
+/** Counts the changes. A save that ends after a newer change must not say "saved". */
+let changes = 0
 function saveSoon() {
+  changes++
   if (ui.save === 'conflict') return
   if (ui.save !== 'memory') ui.save = 'saving'
   clearTimeout(timer)
@@ -138,11 +153,12 @@ export function saveNow(): Promise<unknown> {
   clearTimeout(timer)
   if (ui.save === 'conflict') return queue
   const copy = JSON.parse(JSON.stringify(raw())) as Home
+  const mine = changes
   queue = queue.then(async () => {
     if (copy.id !== doc.home.id) return
     try {
       rev = await storage.save(copy, rev)
-      if (ui.save === 'saving' || ui.save === 'error') ui.save = 'saved'
+      if (mine === changes && (ui.save === 'saving' || ui.save === 'error')) ui.save = 'saved'
     } catch (e) {
       ui.save = e instanceof ConflictError ? 'conflict' : 'error'
     }
@@ -170,16 +186,22 @@ export async function openHome(id: string): Promise<boolean> {
   void cleanPhotos()
   return true
 }
-export async function createHome(kind: 'empty' | 'demo', title = ''): Promise<void> {
-  await saveNow0()
+export async function createHome(kind: 'empty' | 'demo', title = ''): Promise<boolean> {
+  if (!(await canLeave())) return false
   const h = kind === 'demo' ? demoHome(ui.lang) : newHome(title || tr('Minha casa', 'My home'), tr('Térreo', 'Ground floor'))
   begin(h, 0)
   await saveNow()
   await refreshHomes()
+  return true
 }
-/** Saves the open home before another one opens. */
-async function saveNow0() { if (ui.ready && rev > 0) await saveNow() }
-export async function switchHome(id: string) { await saveNow0(); await openHome(id); ui.dialog = null }
+/** Saves the open home before another one opens. When that fails, the person decides. */
+async function canLeave(): Promise<boolean> {
+  if (!ui.ready || ui.save === 'memory') return true
+  await saveNow()
+  if (ui.save !== 'error' && ui.save !== 'conflict') return true
+  return confirm(tr('As últimas mudanças desta casa não foram salvas. Sair e perder essas mudanças?', 'The last changes of this home are not saved. Leave and lose them?'))
+}
+export async function switchHome(id: string) { if (await canLeave()) { await openHome(id); ui.dialog = null } }
 export async function deleteHome(id: string) {
   await queue
   await storage.remove(id)
@@ -242,12 +264,19 @@ export async function addPhoto(file: Blob & { name?: string }, max = 1600): Prom
     return null
   }
 }
-/** Deletes old photos that the home does not use. New ones stay, because another tab can still need them. */
+/**
+ * Deletes photos that the home has not used for a week.
+ * The time starts when they are first seen without use, because another tab can still undo to them.
+ */
 async function cleanPhotos() {
   const h = raw(), used = usedPhotos(h)
-  const dayAgo = Date.now() - 864e5
-  const ids = (await storage.listPhotos(h.id)).filter(id => !used.has(id) && parseInt(id.slice(0, 8), 36) < dayAgo)
-  if (ids.length && raw().id === h.id && !ids.some(id => log.mentions(id) && used.has(id))) await storage.removePhotos(h.id, ids)
+  const key = `planta.unused.${h.id}`, now = Date.now()
+  const unused = (await storage.listPhotos(h.id)).filter(id => !used.has(id))
+  let seen: Record<string, number> = {}
+  try { seen = JSON.parse(read(key) ?? '{}') } catch { /* Starts again. */ }
+  const old = unused.filter(id => seen[id] !== undefined && now - seen[id] > 7 * 864e5)
+  write(key, JSON.stringify(Object.fromEntries(unused.filter(id => !old.includes(id)).map(id => [id, seen[id] ?? now]))))
+  if (old.length && raw().id === h.id) await storage.removePhotos(h.id, old)
 }
 
 // --- One file ---
@@ -278,8 +307,8 @@ export async function download() {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000)
 }
 export function readFile(text: string) { return importHome(text) }
-export async function acceptFile(data: ReturnType<typeof importHome>, copy: boolean) {
-  await saveNow0()
+export async function acceptFile(data: ReturnType<typeof importHome>, copy: boolean): Promise<boolean> {
+  if (!(await canLeave())) return false
   await queue
   const h = data.home
   if (copy) { h.id = uid(); h.name = `${h.name} (${tr('cópia', 'copy')})` }
@@ -288,6 +317,7 @@ export async function acceptFile(data: ReturnType<typeof importHome>, copy: bool
   await refreshHomes()
   begin(h, r)
   ui.ready = true
+  return true
 }
 
 // --- Selection ---
@@ -338,7 +368,11 @@ export function deletePlace(id: string) {
 export function finishRoute() {
   const r = floor.value.routes.find(x => x.id === ui.routeId)
   ui.routeId = null
-  if (r && r.points.length < 2) { edit(() => { floor.value.routes = floor.value.routes.filter(x => x !== r) }); return }
+  if (r && r.points.length < 2) {
+    edit(() => { floor.value.routes = floor.value.routes.filter(x => x !== r) })
+    say(tr('O trajeto tinha só um canto e não foi guardado. Marque pelo menos dois.', 'The route had only one corner and was not kept. Mark at least two.'), true)
+    return
+  }
   if (r) select('route', r.id)
 }
 

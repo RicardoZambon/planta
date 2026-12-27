@@ -47,7 +47,11 @@ export interface Room { id: string; name: string; at: Vec; color: number }
  */
 export interface InWall { wall: string; s: number; z: number; side: Side; depth: number | null }
 /** A position in the floor, in the ceiling or in the open. */
-export interface Free { x: number; y: number; z: number }
+export interface Free {
+  x: number; y: number; z: number
+  /** How far it can be from here, in cm. It stays when a wall goes away and the depth in it was not known. */
+  spread?: number
+}
 export type Spot = InWall | Free
 
 export type RouteKind = 'cold' | 'hot' | 'sewage' | 'gas' | 'conduit' | 'network' | 'ac'

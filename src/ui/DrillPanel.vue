@@ -23,13 +23,18 @@ const way = (f: Finding) => {
   const v = Math.abs(f.dz) < 0.5 ? '' : f.dz > 0 ? tr('acima', 'above') : tr('abaixo', 'below')
   return [h, v].filter(Boolean).join(tr(' e ', ' and '))
 }
-const breaker = (e: WallElement) => {
-  const c = home.value.circuits.find(x => x.id === e.circuit)
+const breaker = ({ element: e, circuits }: Finding) => {
+  if (e.pointKind === 'panel') return tr('Desligue o disjuntor geral. O cabo de entrada pode continuar com energia.', 'Turn off the main breaker. The incoming cable can stay live.')
+  const known = home.value.circuits.filter(x => circuits.includes(x.id)), c = known[0]
+  if (known.length && circuits.length > 1) {
+    const all = known.map(x => `${x.name} (${x.breaker || '?'})`).join(', ')
+    return tr(`Mais de um circuito passa aqui: ${all}${circuits.includes(null) ? ' e outro não registrado' : ''}. Desligue o disjuntor geral.`, `More than one circuit is here: ${all}${circuits.includes(null) ? ' and one not recorded' : ''}. Turn off the main breaker.`)
+  }
   if (c) return tr(`Circuito ${c.name}. Desligue o disjuntor ${c.breaker || '(sem número)'}.`, `Circuit ${c.name}. Turn off breaker ${c.breaker || '(no number)'}.`)
   return e.layer === 'conduit' ? tr('Circuito não registrado. Desligue o disjuntor geral.', 'Circuit not recorded. Turn off the main breaker.') : ''
 }
 const depthText = (f: Finding) => f.depth === null ? tr('Profundidade não registrada', 'Depth not recorded')
-  : f.depth < 0 || f.depth > props.wall.thickness ? tr('Passa fora do corpo desta parede', 'Runs outside the body of this wall')
+  : f.depth > props.wall.thickness ? tr('Passa fora do corpo desta parede', 'Runs outside the body of this wall')
   : tr(`Registrado a ${numText(f.depth)} cm de profundidade`, `Recorded ${numText(f.depth)} cm deep`) + (f.reaches ? tr(', seu furo pode chegar lá', ', your hole can get there') : tr(`, seu furo tem ${numText(ui.drillDepth)} cm`, `, your hole is ${numText(ui.drillDepth)} cm`))
 const verdict = computed(() => {
   const r = props.report
@@ -42,7 +47,7 @@ const verdict = computed(() => {
       : { cls: 'care', head: tr('Cuidado, falta um registro', 'Careful, a record is missing'), text: tr('Há um ponto nesta vertical sem o cano ou conduíte anotado.', 'A point on this vertical line has no pipe or conduit on record.') }
   }
   if (r.level === 'near') return { cls: 'info', head: tr(`Registro mais próximo a ${numText(f.clearance)} cm`, `Nearest record ${numText(f.clearance)} cm away`), text: `${title(f.element)}, ${way(f)}.` }
-  return { cls: 'info', head: tr('Nenhum registro a menos de 50 cm', 'No record within 50 cm'), text: tr('Isto não quer dizer que não há nada.', 'This does not mean that nothing is there.') }
+  return { cls: 'info', head: tr('Nenhum registro nesta parede a menos de 50 cm', 'No record in this wall within 50 cm'), text: tr('Isto não quer dizer que não há nada.', 'This does not mean that nothing is there.') }
 })
 </script>
 <template>
@@ -81,7 +86,7 @@ const verdict = computed(() => {
             <p><b class="num">{{ f.clearance > 0 ? `${numText(f.clearance)} cm` : tr('No ponto', 'At the point') }}</b> {{ way(f) }}<template v-if="!f.element.inside">, {{ tr('fora desta parede', 'outside this wall') }}</template></p>
             <p>{{ depthText(f) }}.</p>
             <p>{{ tr('Como se sabe', 'How it is known') }}: {{ howText(f.element.source.how, ui.lang) }}, {{ tr(`pode errar ${f.margin} cm`, `can be ${f.margin} cm wrong`) }}.{{ f.element.source.note ? ' ' + f.element.source.note.replace(/\.?$/, '.') : '' }}</p>
-            <p v-if="breaker(f.element)" class="breaker">{{ breaker(f.element) }}</p></div>
+            <p v-if="breaker(f)" class="breaker">{{ breaker(f) }}</p></div>
         </button>
       </section>
       <p class="small muted">{{ tr('As distâncias vão da borda da broca até a borda do cano, ao longo da parede.', 'Distances go from the edge of the drill bit to the edge of the pipe, along the wall.') }}</p>

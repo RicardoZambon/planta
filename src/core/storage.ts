@@ -36,7 +36,7 @@ export class MemoryStorage implements HomeStorage {
   async list() { return [...this.rows.values()].map(({ id, name, saved }) => ({ id, name, saved })) }
   async load(id: string) {
     const r = this.rows.get(id)
-    return r ? { home: readHome(migrate(r.home as Record<string, unknown>, r.version)), rev: r.rev } : null
+    return r ? { home: readHome(migrate(r.home as Record<string, unknown>, r.version), true), rev: r.rev } : null
   }
   async save(home: Home, rev: number) {
     const old = this.rows.get(home.id)
@@ -86,7 +86,7 @@ export class BrowserStorage implements HomeStorage {
   }
   async load(id: string) {
     const r = await ask(this.db.transaction('homes').objectStore('homes').get(id) as IDBRequest<Row | undefined>)
-    return r ? { home: readHome(migrate(r.home as Record<string, unknown>, r.version)), rev: r.rev } : null
+    return r ? { home: readHome(migrate(r.home as Record<string, unknown>, r.version), true), rev: r.rev } : null
   }
   async save(home: Home, rev: number) {
     const next = row(home, rev + 1)

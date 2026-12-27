@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { Furniture, PointKind, RouteKind } from '../core/types'
+import type { Furniture, PointKind, RouteKind, Wall } from '../core/types'
 import { inWall, uid } from '../core/types'
 import { LAYERS, POINTS, furnitureKind, layerOf, pointStyle } from '../core/catalog'
-import { setEdgeLength, splitWall } from '../core/edit'
+import { setEdgeLength, setThickness, splitWall } from '../core/edit'
+import type { FaceEdge } from '../core/rooms'
 import { dist, dist3 } from '../core/geometry'
 import { crossedOpenings, faceSpans, frameOf, resolveSpot, sToView, spanAt, viewToS } from '../core/walls'
 import { addPhoto, areaText, clashes, cm, commit, edit, faces, floor, floorsSorted, flyTo, goSpot, goWall, home, name, openParent, removeSelected, say, select, selected, setTool, tr, ui, wallTitle } from './app'
@@ -93,6 +94,14 @@ async function pickImage(e: Event) {
   setTool('scale')
 }
 const im = computed(() => floor.value.image)
+function changeThickness(v: number) {
+  const w = sel.value?.item as Wall
+  const n = edit(() => setThickness(floor.value, w, v))
+  if (n) say(tr('Os registros das paredes vizinhas mantiveram a distância até o canto mais perto. Confira essas medidas.', 'Records in the walls next to it kept their distance to the nearest corner. Check those measures.'), true)
+}
+function changeInside(edges: FaceEdge[], i: number, v: number) {
+  if (!edit(() => setEdgeLength(floor.value, edges, i, v))) say(tr('Não consigo mudar esta medida. Mova a parede.', 'This measure cannot change. Move the wall.'))
+}
 </script>
 <template>
   <div class="stack">
@@ -103,9 +112,9 @@ const im = computed(() => floor.value.image)
 
     <template v-if="sel?.type === 'wall'">
       <div class="stack" style="gap: 6px"><button v-for="s in wallSides" :key="s.side" class="row" @click="goWall(sel.item.id, s.side)"><Icon name="drill" /><span style="text-align: left">{{ tr('Ver de frente e furar:', 'See the front and drill:') }}<br /><b>{{ s.title }}</b></span></button></div>
-      <NumField v-for="(x, i) in wallEdges" :key="i" :label="tr(`Medida de dentro, ${x.room}`, `Inside measure, ${x.room}`)" :value="x.l" :min="1" @change="v => edit(() => setEdgeLength(floor, x.f.edges, x.i, v))" />
+      <NumField v-for="(x, i) in wallEdges" :key="i" :label="tr(`Medida de dentro, ${x.room}`, `Inside measure, ${x.room}`)" :value="x.l" :min="1" @change="v => changeInside(x.f.edges, x.i, v)" />
       <div class="two">
-        <NumField :label="tr('Espessura', 'Thickness')" :value="sel.item.thickness" :min="3" :max="100" @change="v => edit(() => { (sel!.item as any).thickness = v })" />
+        <NumField :label="tr('Espessura', 'Thickness')" :value="sel.item.thickness" :min="3" :max="100" @change="changeThickness" />
         <NumField :label="tr('Altura', 'Height')" :value="sel.item.height" :min="1" :max="2000" :empty="tr('até o teto', 'to ceiling')" @change="v => edit(() => { (sel!.item as any).height = v })" @clear="edit(() => { (sel!.item as any).height = null })" />
       </div>
       <Photos :ids="sel.item.photos" :label="tr('Fotos da parede aberta', 'Photos of the open wall')" />

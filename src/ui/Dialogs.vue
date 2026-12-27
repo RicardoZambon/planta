@@ -33,12 +33,12 @@ async function load(e: Event) {
   input.value = ''
 }
 async function accept(data: ReturnType<typeof readFile>, copy: boolean) {
-  await acceptFile(data, copy)
+  if (!(await acceptFile(data, copy))) return
   pending.value = null
   close()
   say(tr(`Casa aberta: ${home.value.things.length} coisas, ${data.photos.size} fotos.`, `Home opened: ${home.value.things.length} things, ${data.photos.size} photos.`))
 }
-const make = async (k: 'empty' | 'demo') => { await createHome(k); close(); ui.view = 'plan'; if (k === 'empty') ui.tool = 'room' }
+const make = async (k: 'empty' | 'demo') => { if (!(await createHome(k))) return; close(); ui.view = 'plan'; if (k === 'empty') ui.tool = 'room' }
 
 // Does it fit?
 const fit = reactive({ room: '', kind: 'wardrobe', w: 180, d: 60, h: 220, name: '', from: '' })

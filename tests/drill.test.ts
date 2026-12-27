@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { checkDrill, elevation, wallElements } from '../src/core/drill.ts'
 import type { Floor, InWall, Point, Route, Spot } from '../src/core/types.ts'
 import { newFloor } from '../src/core/types.ts'
+import { removeWall } from '../src/core/edit.ts'
 import { box, floorOf, wall } from './helpers.ts'
 
 const at = (o: Partial<InWall> = {}): InWall => ({ wall: 'n', s: 100, z: 30, side: 'R', depth: 5, ...o })
@@ -152,5 +153,45 @@ describe('the place of the drill', () => {
   it('lists the same elements as the wall view', () => {
     const f = box(); f.routes = [route([at(), at({ z: 90 })])]; f.points = [point()]
     expect(wallElements({ floors: [f] }, f, f.walls[0]).map(e => e.id)).toEqual(['r', 'p'])
+  })
+})
+
+describe('what the review found', () => {
+  it('uses the shallowest part of a route that goes across the wall, in both directions', () => {
+    const across: Spot[] = [{ x: 100, y: -100, z: 100 }, { x: 100, y: 100, z: 100 }]
+    for (const points of [across, [...across].reverse()]) for (const side of ['L', 'R']) {
+      const f = box(); f.routes = [route(points)]
+      const g = drill(f, 100, 100, { side }).findings[0]
+      expect(g.depth).toBe(0); expect(g.reaches).toBe(true)
+    }
+  })
+  it('uses the shallowest depth near the hole when the depth changes', () => {
+    const f = box(); f.routes = [route([at({ z: 0, depth: 9 }), at({ z: 100, depth: 9 }), at({ z: 100, depth: 1 }), at({ z: 200, depth: 1 })])]
+    expect(drill(f, 100, 100).findings[0].depth).toBe(0)
+    expect(drill(f, 100, 50).findings[0].depth).toBe(8)
+    f.routes = [route([at({ z: 0, depth: 9 }), at({ z: 200, depth: 9 }), at({ s: 101, z: 200, depth: 1 }), at({ s: 101, z: 0, depth: 1 })])]
+    expect(drill(f, 100, 100).findings[0].depth).toBe(0)
+  })
+  it('keeps an unknown depth unknown after the wall goes away', () => {
+    const f = box(); f.routes = [route([at({ z: 0, depth: null }), at({ z: 200, depth: null })])]
+    const n = f.walls.find(w => w.id === 'n')!, before = drill(f, 100, 100).findings[0]
+    removeWall(f, 'n'); f.walls.push(n)
+    const after = drill(f, 100, 100).findings[0]
+    expect(before.depth).toBeNull(); expect(after.depth).toBeNull(); expect(after.reaches).toBeNull()
+    expect(after.clearance).toBeLessThanOrEqual(before.clearance)
+  })
+  it('still warns when an unrelated conduit only passes near a box', () => {
+    const f = box(); f.points = [point()]
+    f.routes = [route([at({ s: 20, z: 45 }), at({ s: 300, z: 45 })], { kind: 'conduit' })]
+    expect(drill(f, 100, 150).unrecorded).toHaveLength(1)
+  })
+  it('names every circuit that comes into a box', () => {
+    const f = box(); f.points = [point({ kind: 'box4x4', circuit: 'c1' })]
+    f.routes = [route([at({ z: 30 }), at({ z: 200 })], { id: 'a', kind: 'conduit', circuit: 'c1' }), route([at({ z: 30 }), at({ s: 250, z: 30 })], { id: 'b', kind: 'conduit', circuit: 'c2' })]
+    expect(drill(f, 100, 30).findings.find(x => x.element.id === 'p')!.circuits).toEqual(['c1', 'c2'])
+  })
+  it('keeps the height of an upper floor when the one below it is removed', () => {
+    const g = newFloor('g', 0), one = newFloor('1', 1), two = newFloor('2', 2)
+    expect(elevation({ floors: [g, two] }, two)).toBe(elevation({ floors: [g, one, two] }, two))
   })
 })

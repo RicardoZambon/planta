@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { parseLength } from '../core/units'
 import { numText, tr } from './app'
 
@@ -22,6 +22,8 @@ function done() {
   // Rounding on the screen must not change the stored value.
   if (props.value === null || numText(n) !== numText(props.value)) emit('change', n)
   text.value = numText(n)
+  // Shows the real value again when the change was refused.
+  void nextTick(() => { if (!focused.value) fill() })
 }
 function key(e: KeyboardEvent) {
   if (e.key === 'Enter') { (e.target as HTMLInputElement).blur(); if (!wrong.value) emit('enter') }

@@ -6,6 +6,8 @@ import { frameOf, fromWall, wallOutline } from './walls'
 
 /** An overlap of less than this is a rounding error or a baseboard (cm). */
 const SLACK = 1
+/** The answer to "does it fit?" only forgives rounding errors (cm). */
+const EXACT = 0.05
 /** Free depth that a door or a passage needs on each side (cm). */
 const PASSAGE = 50
 
@@ -51,25 +53,25 @@ export type Clash =
 
 const share = (a: string, b: string) => furnitureKind(a).shares?.includes(b) || furnitureKind(b).shares?.includes(a)
 
-export function clashesOf(floor: Floor, item: Furniture, ignoreFurniture = false): Clash[] {
+export function clashesOf(floor: Floor, item: Furniture, ignoreFurniture = false, slack = SLACK): Clash[] {
   const out: Clash[] = []
   const me = footprint(item)
   if (item.z + item.h > floor.height + 0.01) out.push({ type: 'ceiling', id: item.id })
   if (!ignoreFurniture) for (const o of floor.furniture) {
     if (o.id === item.id || share(o.kind, item.kind)) continue
-    if (Math.min(o.z + o.h, item.z + item.h) - Math.max(o.z, item.z) <= SLACK) continue
-    if (overlapDepth(me, footprint(o)) > SLACK) out.push({ type: 'furniture', id: item.id, other: o.id })
+    if (Math.min(o.z + o.h, item.z + item.h) - Math.max(o.z, item.z) <= slack) continue
+    if (overlapDepth(me, footprint(o)) > slack) out.push({ type: 'furniture', id: item.id, other: o.id })
   }
   for (const w of floor.walls) {
     if (item.z >= (w.height ?? floor.height)) continue
     const quad = wallQuad(floor, w.id)
-    if (quad && overlapDepth(me, quad) > SLACK) out.push({ type: 'wall', id: item.id, wall: w.id })
+    if (quad && overlapDepth(me, quad) > slack) out.push({ type: 'wall', id: item.id, wall: w.id })
   }
   for (const o of floor.openings) {
     if (item.z >= o.sill + o.h) continue
     const sweep = doorSweep(floor, o)
-    if (sweep && overlapDepth(me, sweep) > SLACK) out.push({ type: 'door', id: item.id, opening: o.id })
-    else if (passages(floor, o).some(p => overlapDepth(me, p) > SLACK)) out.push({ type: 'passage', id: item.id, opening: o.id })
+    if (sweep && overlapDepth(me, sweep) > slack) out.push({ type: 'door', id: item.id, opening: o.id })
+    else if (passages(floor, o).some(p => overlapDepth(me, p) > slack)) out.push({ type: 'passage', id: item.id, opening: o.id })
   }
   return out
 }
@@ -102,13 +104,13 @@ export interface FitReport {
 function search(floor: Floor, face: Face, item: Furniture, ignore: boolean): { x: number; y: number; rot: number; wall: boolean; window: boolean } | null {
   const ok = (x: number, y: number, rot: number) => {
     const f = { ...item, x, y, rot }
-    return faceContains(face, f) && !clashesOf(floor, f, ignore).length
+    return faceContains(face, f) && !clashesOf(floor, f, ignore, EXACT).length
   }
   const windows = floor.openings.filter(o => o.kind === 'window' && o.sill < item.z + item.h)
   let covering: { x: number; y: number; rot: number; wall: boolean; window: boolean } | null = null
   for (const e of face.edges) {
     const l = dist(e.a, e.b), u = unit(sub(e.b, e.a))
-    if (l < item.w - SLACK) continue
+    if (l < item.w - EXACT) continue
     // The room is on the clockwise side of the edge.
     const inward = { x: -u.y, y: u.x }
     const rot = (Math.atan2(u.y, u.x) * 180) / Math.PI

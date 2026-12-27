@@ -1,7 +1,7 @@
 import type { Floor, Home, InWall, Opening, Parent, Route, Spot, Vec, Wall } from './types'
 import { inWall, uid } from './types'
 import { add, cross, dist, dot, len, mul, nearestOnSegment, sub, unit } from './geometry'
-import { JOIN, frameOf, fromWall, other, resolveSpot, toFree, toWall, type Frame } from './walls'
+import { JOIN, faceSpans, frameOf, fromWall, other, resolveSpot, toFree, toWall, type Frame } from './walls'
 import { faceContains, findFaces, namedFaces, type FaceEdge } from './rooms'
 
 /** Everything on a floor that sits in a wall. */
@@ -63,6 +63,9 @@ export function changeWalls(floor: Floor, change: () => void): void {
 /** Moves a corner with all walls that end there. */
 export function moveNode(floor: Floor, from: Vec, to: Vec): void {
   const at = { ...from }
+  // A corner on top of the other end of its wall would leave a wall without a length.
+  const here = (p: Vec) => dist(p, at) <= JOIN
+  if (floor.walls.some(w => here(w.a) !== here(w.b) && dist(here(w.a) ? w.b : w.a, to) < 5)) return
   changeWalls(floor, () => {
     for (const w of floor.walls) for (const end of ['a', 'b'] as const) if (dist(w[end], at) <= JOIN) w[end] = { ...to }
   })
@@ -106,6 +109,32 @@ export function setEdgeLength(floor: Floor, edges: FaceEdge[], index: number, va
   if (Math.abs(dot(dir, n)) < 0.1) return false
   moveWall(floor, wall, mul(n, delta * dot(dir, n)))
   return true
+}
+
+/**
+ * Changes the thickness of a wall. The corners next to it move, but the real pipes do not.
+ * So everything in the walls next to it keeps its distance to the nearest corner.
+ * Returns how many records and openings got a new position because of that.
+ */
+export function setThickness(floor: Floor, wall: Wall, thickness: number): number {
+  const others = floor.walls.filter(w => w !== wall)
+  const spans = () => others.map(w => ({ L: faceSpans(floor, w, 'L'), R: faceSpans(floor, w, 'R') }))
+  const before = spans()
+  wall.thickness = thickness
+  const after = spans()
+  let moved = 0
+  others.forEach((w, i) => {
+    for (const h of hosted(floor, w.id)) {
+      const side = 'side' in h ? h.side : 'L'
+      const old = before[i][side], now = after[i][side]
+      const k = old.findIndex(v => h.s >= v.from && h.s <= v.to)
+      if (k < 0 || old.length !== now.length) continue
+      const by = h.s - old[k].from <= old[k].to - h.s ? now[k].from - old[k].from : now[k].to - old[k].to
+      if (Math.abs(by) < 1e-6) continue
+      h.s += by; moved++
+    }
+  })
+  return moved
 }
 
 function reverse(floor: Floor, w: Wall): void {
@@ -286,11 +315,14 @@ export function routeStep(floor: Floor, prev: Spot | null, next: Spot): Spot[] {
   return [next]
 }
 
-/** Sockets and boxes that a conduit touches take its circuit, if they had none. */
+/**
+ * Sockets and boxes that a conduit touches take its circuit, if they had none.
+ * A panel never does: it holds all circuits.
+ */
 export function joinCircuit(f: Floor, r: Route) {
   if (r.kind !== 'conduit' || !r.circuit) return
   for (const p of f.points) {
-    if (p.layer !== 'conduit' || p.circuit) continue
+    if (p.layer !== 'conduit' || p.circuit || p.kind === 'panel') continue
     const a = p.at
     if (r.points.some(q => inWall(a) ? inWall(q) && q.wall === a.wall && Math.abs(q.s - a.s) < 0.5 && Math.abs(q.z - a.z) < 0.5
       : !inWall(q) && Math.hypot(q.x - a.x, q.y - a.y, q.z - a.z) < 0.5)) p.circuit = r.circuit
