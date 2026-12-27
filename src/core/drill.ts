@@ -15,6 +15,9 @@ const BOX_DEPTH = 6
 /** A route that ends this near to a box goes into it. */
 const FEED = 5
 
+/** What the drill check reads. Versions that wait for a choice count too. */
+export type Plan = Pick<Home, 'floors'> & Partial<Pick<Home, 'clashes'>>
+
 /** The height of a floor above the ground floor. */
 export function elevation(home: Pick<Home, 'floors'>, floor: Floor): number {
   const sorted = [...home.floors].sort((a, b) => a.level - b.level)
@@ -54,13 +57,15 @@ export interface WallElement {
   q: [number, number] | null
   /** False when it is only near the wall: in the floor, the ceiling or another wall. */
   inside: boolean
+  /** The person whose version this is, when two versions wait for a choice. */
+  aside?: string
 }
 
 /**
  * Everything recorded in a wall or close to it. The wall view and the drill check both use this.
  * A long drill comes out on the other side. `drill` adds the space that it reaches there.
  */
-export function wallElements(home: Pick<Home, 'floors'>, floor: Floor, wall: Wall, drill?: { side: Side; depth: number }): WallElement[] {
+export function wallElements(home: Plan, floor: Floor, wall: Wall, drill?: { side: Side; depth: number }): WallElement[] {
   const f = frameOf(wall)
   const out1 = drill ? Math.max(0, drill.depth - wall.thickness) : 0
   const beyondL = drill?.side === 'R' ? out1 : 0, beyondR = drill?.side === 'L' ? out1 : 0
@@ -68,8 +73,12 @@ export function wallElements(home: Pick<Home, 'floors'>, floor: Floor, wall: Wal
   const out: WallElement[] = []
   const normal = (fl: Floor, id: string) => { const w = fl.walls.find(v => v.id === id); return w ? frameOf(w) : null }
 
-  for (const fl of home.floors) {
-    const dz = elevation(home, fl) - base
+  const waiting = (home.clashes ?? []).flatMap(c => {
+    // The floor can be gone in the kept version. Then the pipes are checked at the height of this floor.
+    const of = home.floors.find(x => x.id === c.floor) ?? floor
+    return c.hidden.routes.length + c.hidden.points.length ? [{ fl: { ...of, walls: c.hidden.walls, routes: c.hidden.routes, points: c.hidden.points }, dz: elevation(home, of) - base, aside: { aside: c.by } }] : []
+  })
+  for (const { fl, dz, aside } of [...home.floors.map(x => ({ fl: x, dz: elevation(home, x) - base, aside: {} })), ...waiting]) {
     for (const r of fl.routes) {
       const radius = r.diameter / 2
       const margin = MARGIN[r.source.how]
@@ -98,7 +107,7 @@ export function wallElements(home: Pick<Home, 'floors'>, floor: Floor, wall: Wal
         q0 = Math.min(q0, part[0].q, part[1].q); q1 = Math.max(q1, part[0].q, part[1].q)
         if (own || Math.min(Math.abs(part[0].q), Math.abs(part[1].q)) <= f.half + eq || part[0].q * part[1].q < 0) inside = true
       }
-      if (lines.length) out.push({ type: 'route', id: r.id, floor: fl.id, layer: r.kind, pointKind: null, name: r.name, circuit: r.circuit, source: r.source, lines, box: null, radius, extra, q: known ? [q0, q1] : null, inside })
+      if (lines.length) out.push({ type: 'route', id: r.id, floor: fl.id, layer: r.kind, pointKind: null, name: r.name, circuit: r.circuit, source: r.source, lines, box: null, radius, extra, q: known ? [q0, q1] : null, inside, ...aside })
     }
     for (const p of fl.points) {
       const at = resolveSpot(fl, p.at)
@@ -122,7 +131,7 @@ export function wallElements(home: Pick<Home, 'floors'>, floor: Floor, wall: Wal
       } else if (!own) q = [c.q - hq, c.q + hq]
       out.push({
         type: 'point', id: p.id, floor: fl.id, layer: p.layer, pointKind: p.kind, name: p.name, circuit: p.circuit, source: p.source,
-        lines: [], box: { s0: c.s - hw, s1: c.s + hw, z0: z - hz, z1: z + hz }, radius: 0, extra: 0, q, inside: own || Math.abs(c.q) - hq <= f.half,
+        lines: [], box: { s0: c.s - hw, s1: c.s + hw, z0: z - hz, z1: z + hz }, radius: 0, extra: 0, q, inside: own || Math.abs(c.q) - hq <= f.half, ...aside,
       })
     }
   }
@@ -201,7 +210,7 @@ const down = (n: number) => Math.max(0, Math.floor(n * 10 + 1e-6) / 10)
  * The level does not use the depth, because a recorded depth is often wrong.
  * There is no "safe" result: the app only knows what somebody recorded.
  */
-export function checkDrill(home: Pick<Home, 'floors'>, floor: Floor, wall: Wall, input: DrillInput): DrillReport {
+export function checkDrill(home: Plan, floor: Floor, wall: Wall, input: DrillInput): DrillReport {
   const f = frameOf(wall)
   const elements = wallElements(home, floor, wall, input)
   const bit = input.bitMm / 20

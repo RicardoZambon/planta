@@ -141,7 +141,7 @@ function changeInside(edges: FaceEdge[], i: number, v: number) {
     </template>
 
     <template v-else-if="sel?.type === 'room'">
-      <label><span>{{ tr('Nome', 'Name') }}</span><input :value="sel.item.name" @change="e => edit(() => { (sel!.item as any).name = val(e) })" @keydown.stop /></label>
+      <label><span>{{ tr('Nome', 'Name') }}</span><input :value="sel.item.name" @focus="e => (e.target as HTMLInputElement).select()" @change="e => edit(() => { (sel!.item as any).name = val(e) })" @keydown.stop /></label>
       <p v-for="f in faces.filter(f => f.room?.id === sel!.item.id)" :key="f.room!.id">{{ tr('Área livre', 'Free area') }}: <b class="num">{{ areaText(f.area) }}</b></p>
       <p v-if="!faces.some(f => f.room?.id === sel!.item.id)" class="warn">{{ tr('As paredes deste cômodo não fecham.', 'The walls of this room do not close.') }}</p>
       <p class="small muted">{{ tr('Para mudar uma medida, toque na etiqueta amarela dela no desenho.', 'To change a measure, tap its yellow tag on the drawing.') }}</p>
@@ -152,7 +152,7 @@ function changeInside(edges: FaceEdge[], i: number, v: number) {
 
     <template v-else-if="sel?.type === 'furniture'">
       <p v-for="(c, i) in myClashes" :key="i" class="warn">{{ clashText(c) }}</p>
-      <label><span>{{ tr('Nome', 'Name') }}</span><input :value="sel.item.name" @change="e => edit(() => { (sel!.item as any).name = val(e) })" @keydown.stop /></label>
+      <label><span>{{ tr('Nome', 'Name') }}</span><input @focus="e => (e.target as HTMLInputElement).select()" :value="sel.item.name" @change="e => edit(() => { (sel!.item as any).name = val(e) })" @keydown.stop /></label>
       <div class="three">
         <NumField :label="tr('Largura', 'Width')" :value="sel.item.w" :min="1" :max="2000" @change="v => edit(() => { (sel!.item as any).w = v })" />
         <NumField :label="tr('Fundo', 'Depth')" :value="sel.item.d" :min="1" :max="2000" @change="v => edit(() => { (sel!.item as any).d = v })" />

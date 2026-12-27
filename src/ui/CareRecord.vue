@@ -3,7 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import type { Care, CareTask } from '../core/types'
 import { uid } from '../core/types'
 import { addMonths, daysBetween, isDay, lastDone, markDone, nextDue, today } from '../core/care'
-import { edit, flyTo, home, openCare, places, say, select, tr, ui } from './app'
+import { edit, flyTo, hasCalendar, home, openCare, places, say, select, tr, ui } from './app'
 import { pathOf, pathText } from '../core/places'
 import { dayText, dueText, everyText, kindText } from './dates'
 import Icon from './Icon.vue'
@@ -42,7 +42,8 @@ const row = (t: CareTask) => { const date = nextDue(props.care, t); return { las
 function done(t: CareTask) {
   edit(() => markDone(props.care, t, now))
   const n = nextDue(props.care, t)
-  say(n ? tr(`Feito. A próxima vez é em ${dayText(n)}. Baixe a agenda de novo.`, `Done. The next time is ${dayText(n)}. Download the calendar again.`) : tr('Feito.', 'Done.'), true)
+  const again = hasCalendar() ? tr(' Baixe a agenda de novo.', ' Download the calendar again.') : ''
+  say(n ? tr(`Feito. A próxima vez é em ${dayText(n)}.${again}`, `Done. The next time is ${dayText(n)}.${again}`) : tr('Feito.', 'Done.'), true)
 }
 function dropTask(t: CareTask) { edit(() => { props.care.tasks = props.care.tasks.filter(x => x.id !== t.id); for (const s of props.care.log) if (s.task === t.id) s.task = null }); say(tr('Tarefa removida. O histórico ficou.', 'Task removed. The history stays.'), true) }
 

@@ -3,7 +3,7 @@ export interface Vec { x: number; y: number }
 export interface Vec3 extends Vec { z: number }
 
 export const FORMAT = 'planta'
-export const VERSION = 3
+export const VERSION = 4
 
 export type Side = 'L' | 'R'
 export type How = 'measured' | 'photo' | 'project' | 'guess'
@@ -190,6 +190,25 @@ export interface Care {
 /** A photo or a PDF. The data is stored apart. */
 export interface PhotoInfo { id: string; name: string; mime: string; w: number; h: number; added: string }
 
+export type ClashGroup = 'home' | 'floors' | 'walls' | 'openings' | 'rooms' | 'furniture' | 'routes' | 'points' | 'circuits' | 'places' | 'things' | 'care'
+/** Two people changed the same thing apart from each other. One version is in the home, and this is the other one. */
+export interface Clash {
+  id: string
+  at: string
+  group: ClashGroup
+  floor: string | null
+  item: string
+  name: string
+  /** Who made the version that was set aside, or who removed the thing. */
+  by: string
+  /** The fields that are different. */
+  fields: string[]
+  /** The whole other version. Null when the other person removed the thing. */
+  other: unknown
+  /** Pipes and points of the other version, with their walls. The drill check reads them. */
+  hidden: { walls: Wall[]; routes: Route[]; points: Point[] }
+}
+
 export interface Home {
   id: string
   name: string
@@ -198,6 +217,7 @@ export interface Home {
   places: Place[]
   things: Thing[]
   care: Care[]
+  clashes: Clash[]
   photos: PhotoInfo[]
   /** The last change that each device made. Two copies are compared with it. */
   seen: Record<string, number>
@@ -218,5 +238,5 @@ export function newFloor(name: string, level = 0): Floor {
 }
 
 export function newHome(name: string, floorName: string): Home {
-  return { id: uid(), name, floors: [newFloor(floorName)], circuits: [], places: [], things: [], care: [], photos: [], seen: {}, changed: '' }
+  return { id: uid(), name, floors: [newFloor(floorName)], circuits: [], places: [], things: [], care: [], clashes: [], photos: [], seen: {}, changed: '' }
 }

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { How, PointKind, RouteKind } from '../core/types'
+import { inWall } from '../core/types'
 import { FURNITURE, LAYERS, POINTS, pointStyle } from '../core/catalog'
-import { finishRoute, home, name, setTool, tr, ui } from './app'
+import { finishRoute, floor, home, name, say, setTool, tr, ui } from './app'
 import { HOWS } from './words'
 import { FILLS, planSymbol } from './symbols'
 import Icon from './Icon.vue'
@@ -24,6 +25,18 @@ function pickPoint(k: PointKind) {
 }
 function pickRoute(k: RouteKind) { finishRoute(); ui.tool = 'route'; ui.routeKind = k; ui.layers[k] = true; ui.sheet = false; ui.sel = null }
 const electric = computed(() => (ui.tool === 'route' ? ui.routeKind === 'conduit' : pointStyle(ui.pointKind).layer === 'conduit'))
+/** Pipes that go up or down are drawn on the wall, seen from the front. */
+function fromFront() {
+  const last = floor.value.routes.find(r => r.id === ui.routeId)?.points.at(-1)
+  ui.wallId = last && inWall(last) ? last.wall : ''
+  if (last && inWall(last)) ui.side = last.side
+  ui.view = 'wall'
+}
+function finish() {
+  finishRoute(); ui.tool = 'select'
+  // On a phone the details would cover the new pipe.
+  if (ui.phone && ui.sel) { ui.sheet = false; say(tr('Trajeto guardado. Toque nele para corrigir.', 'Route stored. Tap it to correct it.')) }
+}
 const size = (w: number, d: number) => 34 / Math.max(w, d)
 </script>
 <template>
@@ -42,9 +55,11 @@ const size = (w: number, d: number) => 34 / Math.max(w, d)
     </div>
     <div class="line">
       <p class="hint" aria-live="polite">{{ hint }}</p>
+      <button v-if="ui.tool === 'route' && !wallView && ui.on === 'wall'" class="front" @click="fromFront">{{ tr('O cano sobe ou desce? Desenhe na parede, de frente', 'Does the pipe go up or down? Draw it on the wall, from the front') }}</button>
+      <slot />
       <template v-if="ui.tool === 'room' || ui.tool === 'wall' || (ui.tool === 'scale' && measured)">
         <form class="typed" @submit.prevent="emit('use')">
-          <input id="typed" v-model="typed" class="num" :placeholder="ui.tool === 'room' ? '350 x 400' : ui.tool === 'scale' ? '3,2 m' : '350'" :aria-label="tr('Medida exata', 'Exact measure')" autocomplete="off" @keydown.esc="emit('stop')" />
+          <input id="typed" v-model="typed" class="num" :placeholder="ui.tool === 'room' ? '350 x 400 cm' : ui.tool === 'scale' ? '3,2 m' : '350 cm'" :aria-label="tr('Medida exata', 'Exact measure')" autocomplete="off" @keydown.esc="emit('stop')" />
           <button class="main">{{ ui.tool === 'scale' ? tr('Usar', 'Use') : tr('Criar', 'Create') }}</button>
         </form>
         <NumField v-if="ui.tool !== 'scale'" class="w90" :label="tr('Espessura', 'Thickness')" :value="ui.thickness" :min="3" :max="100" @change="v => ui.thickness = v" />
@@ -61,7 +76,7 @@ const size = (w: number, d: number) => 34 / Math.max(w, d)
         <label v-if="electric && home.circuits.length" class="w150"><span>{{ tr('Circuito', 'Circuit') }}</span><select :value="ui.circuit ?? ''" @change="e => ui.circuit = val(e) || null"><option value="">{{ tr('Nenhum', 'None') }}</option><option v-for="c in home.circuits" :key="c.id" :value="c.id">{{ c.name }}</option></select></label>
         <div v-if="heights.length && ui.on === 'wall' && !wallView" class="usual"><span class="label">{{ tr('Alturas comuns, não são norma', 'Usual heights, not a rule') }}</span><div class="row"><button v-for="h in heights" :key="h.z" :class="{ on: ui.z === h.z }" @click="ui.z = h.z">{{ name(h) }} {{ h.z }}</button></div></div>
       </template>
-      <button v-if="ui.tool === 'route' && ui.routeId" class="main" @click="finishRoute(); ui.tool = 'select'">{{ tr('Concluir trajeto', 'Finish route') }}</button>
+      <button v-if="ui.tool === 'route' && ui.routeId" class="main" @click="finish">{{ tr('Concluir trajeto', 'Finish route') }}</button>
       <button v-else-if="started" @click="emit('stop')">{{ tr('Parar', 'Stop') }}</button>
       <button :aria-label="tr('Fechar ferramenta', 'Close tool')" class="bare x" @click="setTool(wallView ? 'drill' : 'select')"><Icon name="close" /></button>
     </div>
@@ -72,7 +87,7 @@ const size = (w: number, d: number) => 34 / Math.max(w, d)
 .line { display: flex; gap: 10px; align-items: end; padding: 10px 12px; flex-wrap: wrap; padding-right: 48px; }
 .hint { align-self: center; max-width: 330px; min-width: 160px; }
 .typed { display: flex; gap: 6px; } .typed input { width: 130px; font-size: 16px; }
-.w90 { width: 96px; } .w110 { width: 116px; } .w150 { width: 170px; }
+.front { text-align: left; font-size: 14px; } .w90 { width: 96px; } .w110 { width: 116px; } .w150 { width: 170px; }
 .tiles { display: flex; overflow-x: auto; padding: 8px 8px 0; gap: 4px; scrollbar-width: thin; }
 .tiles button { flex: 0 0 84px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px; font-size: 12px; line-height: 1.15; border-color: transparent; min-height: 74px; }
 .tiles button.on { background: var(--green2); color: var(--ink); border-color: var(--green); }

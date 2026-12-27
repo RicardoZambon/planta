@@ -9,12 +9,13 @@ export function parseLength(text: string): number | null {
   return Math.round(cm * 100) / 100
 }
 
-/** Reads "350 x 400" or "3,5m x 4m". */
+/** Reads "350 x 400" or "3,5m x 4m". Two small numbers without a unit are metres, because no room has a side of 4 cm. */
 export function parseSize(text: string): [number, number] | null {
   const parts = text.split(/\s*[x×*]\s*/i)
   if (parts.length !== 2) return null
   const a = parseLength(parts[0]), b = parseLength(parts[1])
-  return a !== null && b !== null && a > 0 && b > 0 ? [a, b] : null
+  if (a === null || b === null || a <= 0 || b <= 0) return null
+  return a < 20 && b < 20 && !/[a-z]/i.test(text.replace(/x/gi, '')) ? [a * 100, b * 100] : [a, b]
 }
 
 const num = (n: number, digits: number, lang: string) =>

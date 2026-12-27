@@ -413,9 +413,12 @@ export async function share() {
   }
 }
 
+/** True when the dates of this app are already in a calendar. */
+export const hasCalendar = () => read('planta.calendar') !== null
 export function saveCalendar() {
   const text = calendarFile(doc.home, today(), { warranty: tr('Fim da garantia', 'End of warranty'), late: tr('Venceu em', 'It was due on') })
   saveAs(new Blob([text], { type: 'text/calendar' }), `${slug()}-prazos.ics`)
+  write('planta.calendar', '1')
 }
 
 export interface Offer {

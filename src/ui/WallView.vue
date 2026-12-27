@@ -12,6 +12,7 @@ import { roomAt } from '../core/rooms'
 import { cancelPreview, cm, commit, edit, faces, finishRoute, floor, home, preview, removeSelected, select, setTool, tr, ui, wallFrom, wallTitle } from './app'
 import DrillPanel from './DrillPanel.vue'
 import Icon from './Icon.vue'
+import NumField from './NumField.vue'
 import Sign from './Sign.vue'
 import Tape from './Tape.vue'
 import ToolOptions from './ToolOptions.vue'
@@ -55,7 +56,7 @@ const names = computed(() => {
 const fit = (near?: number) => {
   const span = near === undefined ? null : spanAt(spans.value, near)
   const [a, b] = span ? [X(span.from), X(span.to)].sort((p, q) => p - q) : face.value
-  cam.k = Math.max(0.1, Math.min((size.w - 90) / (b - a), (size.h - 100) / (top.value + 14)))
+  cam.k = Math.max(0.1, Math.min((size.w - 90) / (b - a), (size.h - (ui.phone ? 66 : 100)) / (top.value + 14)))
   cam.x = (a + b) / 2 - 14 / cam.k; cam.z = top.value / 2 - 10 / cam.k
 }
 let start: number | undefined
@@ -233,7 +234,15 @@ const edgeLine = (id: string, s: Side) => {
 }
 const hole = (w: Wall, s: number, width: number) => { const f = frameOf(w); return `M${w.a.x + f.u.x * (s - width / 2)} ${w.a.y + f.u.y * (s - width / 2)}l${f.u.x * width} ${f.u.y * width}` }
 const poly = (pts: Vec[]) => `M${pts.map(p => `${p.x} ${p.y}`).join('L')}Z`
-const hint = computed(() => ui.tool === 'point' ? tr('Toque onde fica o ponto', 'Tap where the point is') : ui.routeId ? tr('Continue tocando. Para virar o canto, troque de parede', 'Keep tapping. To go around the corner, change the wall') : tr('Toque onde o trajeto começa', 'Tap where the route starts'))
+const hint = computed(() => ui.tool === 'point' ? tr('Toque onde fica o ponto', 'Tap where the point is') : ui.routeId ? tr('Toque no próximo canto, e depois em Concluir. Para virar a quina, troque de parede', 'Tap the next corner, then tap Finish. To go around the corner of the room, change the wall') : tr('Toque onde o trajeto começa', 'Tap where the route starts'))
+/** The corner that was just marked. Its measures can be corrected before the next one. */
+const lastCorner = computed(() => {
+  const p = floor.value.routes.find(r => r.id === ui.routeId)?.points.at(-1)
+  if (ui.tool !== 'route' || !p || !inWall(p) || p.wall !== ui.wallId) return null
+  const span = spanAt(spans.value, p.s)
+  return { p, left: span ? Math.min(X(span.from), X(span.to)) : 0 }
+})
+const putCorner = (s: number, z: number) => edit(() => { const c = lastCorner.value; if (c) { c.p.s = s; c.p.z = z } })
 const change = () => { ui.wallId = ''; ui.drill = null; ui.sel = null; ui.sheet = false }
 </script>
 <template>
@@ -250,7 +259,7 @@ const change = () => { ui.wallId = ''; ui.drill = null; ui.sel = null; ui.sheet 
     <template v-else><p class="warn">{{ tr('Ainda não há paredes neste andar.', 'This floor has no walls yet.') }}</p><button class="main" @click="ui.view = 'plan'; ui.tool = 'room'">{{ tr('Desenhar o primeiro cômodo', 'Draw the first room') }}</button></template>
     <p v-if="hover" class="num">{{ wallTitle(hover.id, hover.side) }}</p>
   </div>
-  <div v-else class="wallview" :class="{ withpanel: ui.tool === 'drill' }">
+  <div v-else class="wallview" :class="{ withpanel: ui.tool === 'drill', waiting: !ui.drill }">
     <div class="stage">
       <div class="head row wrap">
         <button :aria-label="tr('Trocar parede', 'Change wall')" @click="change"><span class="row"><Icon name="back" :size="17" /><span class="long">{{ tr('Trocar parede', 'Change wall') }}</span></span></button>
@@ -272,7 +281,7 @@ const change = () => { ui.wallId = ''; ui.drill = null; ui.sel = null; ui.sheet 
             <g v-for="h in holes" :key="h.o.id"><rect :x="h.x" :y="Y(h.o.sill + h.o.h)" :width="h.o.w" :height="h.o.h" fill="var(--film)" stroke="var(--ink)" :stroke-width="1.5 * u" /><path v-if="h.o.kind === 'window'" :d="`M${h.x + h.o.w / 2} ${Y(h.o.sill + h.o.h)}V${Y(h.o.sill)}`" stroke="var(--ink)" :stroke-width="u" /><text :transform="`translate(${h.x + h.o.w / 2} ${Y(h.o.sill + h.o.h / 2)}) scale(${u})`" text-anchor="middle" class="soft">{{ { door: tr('porta', 'door'), window: tr('janela', 'window'), gap: tr('vão', 'opening') }[h.o.kind] }}</text></g>
             <g v-for="(n, i) in near" :key="'m' + i" pointer-events="none"><rect :x="n.x" :y="Y(n.z + n.h)" :width="n.w" :height="n.h" fill="#8a7a55" fill-opacity=".09" stroke="#8a7a55" stroke-opacity=".55" :stroke-width="1.2 * u" :stroke-dasharray="`${6 * u} ${4 * u}`" /><text v-if="n.w * cam.k > 50" :transform="`translate(${n.x + n.w / 2} ${Y(n.z + n.h) + 15 * u}) scale(${u})`" text-anchor="middle" class="soft">{{ n.name }}</text></g>
 
-            <g v-for="e in shown" :key="e.id" :opacity="ui.tool !== 'drill' && ui.circuit && e.circuit !== ui.circuit ? 0.2 : e.inside ? 1 : 0.55">
+            <g v-for="e in shown" :key="e.id + (e.aside ?? '')" :opacity="ui.tool !== 'drill' && ui.circuit && e.circuit !== ui.circuit ? 0.2 : e.inside ? 1 : 0.55">
               <template v-if="e.type === 'route'">
                 <path :d="line(e)" :stroke="layerOf(e.layer).color" stroke-opacity=".13" fill="none" :stroke-width="2 * (MARGIN[e.source.how] + e.radius + e.extra)" stroke-linecap="round" pointer-events="none" />
                 <path v-if="ui.sel?.id === e.id || ui.routeId === e.id" :d="line(e)" stroke="var(--tape)" fill="none" :stroke-width="e.radius * 2 + 9 * u" stroke-linecap="round" />
@@ -295,7 +304,7 @@ const change = () => { ui.wallId = ''; ui.drill = null; ui.sel = null; ui.sheet 
                 <Tape v-if="aimEnds.right - aimEnds.x > 1" :a="{ x: aimEnds.x, y: aimEnds.y }" :b="{ x: aimEnds.right, y: aimEnds.y }" :k="cam.k" :text="cm(aimEnds.right - aimEnds.x)" thin />
                 <Tape v-if="ui.drill.z > 1" :a="{ x: aimEnds.x, y: 0 }" :b="{ x: aimEnds.x, y: aimEnds.y }" :k="cam.k" :text="cm(ui.drill.z)" :pad="16" />
               </g>
-              <g :transform="`translate(${aimEnds.x} ${aimEnds.y}) scale(${u})`" class="aim"><circle r="15" fill="#fff" fill-opacity=".85" stroke="var(--ink)" stroke-width="2" /><path d="M-22 0H-6M6 0H22M0 -22V-6M0 6V22" stroke="var(--ink)" stroke-width="2.4" /></g>
+              <g :transform="`translate(${aimEnds.x} ${aimEnds.y}) scale(${u})`" class="aim"><circle :r="ui.phone ? 10 : 15" fill="#fff" fill-opacity=".6" stroke="var(--ink)" stroke-width="2" /><path :d="ui.phone ? 'M-15 0H-5M5 0H15M0 -15V-5M0 5V15' : 'M-22 0H-6M6 0H22M0 -22V-6M0 6V22'" stroke="var(--ink)" stroke-width="2.4" /></g>
               <circle :cx="aimEnds.x" :cy="aimEnds.y" :r="Math.max(ui.bitMm / 20, 2.2 * u)" fill="var(--brick)" pointer-events="none" />
             </template>
             <g v-if="ghost" pointer-events="none">
@@ -309,7 +318,11 @@ const change = () => { ui.wallId = ''; ui.drill = null; ui.sel = null; ui.sheet 
             <Tape :a="{ x: face[0] - 20 * u, y: 0 }" :b="{ x: face[0] - 20 * u, y: Y(top) }" :k="cam.k" :text="cm(top)" thin />
           </g>
         </svg>
-        <ToolOptions v-if="ui.tool === 'point' || ui.tool === 'route'" :hint="hint" wall-view />
+        <ToolOptions v-if="ui.tool === 'point' || ui.tool === 'route'" :hint="hint" wall-view>
+          <div v-if="lastCorner" class="corner"><span class="label">{{ tr('Canto que você marcou. Acerte a medida aqui:', 'The corner that you marked. Correct its measures here:') }}</span><div class="two">
+            <NumField :label="tr('Do canto esquerdo', 'From left corner')" :value="X(lastCorner.p.s) - lastCorner.left" @change="v => putCorner(viewToS(side, lastCorner!.left + v), lastCorner!.p.z)" />
+            <NumField :label="tr('Do piso', 'From floor')" :value="lastCorner.p.z" @change="v => putCorner(lastCorner!.p.s, v)" /></div></div>
+        </ToolOptions>
         <button class="fit" :aria-label="tr('Ver a parede toda', 'Show the whole wall')" @click="start = undefined; fit()"><Icon name="fit" /></button>
       </div>
     </div>
@@ -320,7 +333,7 @@ const change = () => { ui.wallId = ''; ui.drill = null; ui.sel = null; ui.sheet 
 .choose { height: 100%; overflow: auto; padding: 18px; display: flex; flex-direction: column; gap: 8px; align-items: center; } .choose svg { width: 100%; flex: 1; min-height: 200px; max-width: 1000px; cursor: pointer; } .choose text { font-family: var(--num); fill: var(--ink); }
 .wallview { height: 100%; display: grid; grid-template-columns: 1fr; } .withpanel { grid-template-columns: 1fr 350px; } .stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; } .head { padding: 8px 12px; background: var(--paper); border-bottom: 1px solid var(--line); } .title { flex: 1; min-width: 100px; font-size: 17px; }
 .canvas { flex: 1; position: relative; min-height: 0; } .canvas > svg { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; } svg.drill, svg.point, svg.route { cursor: crosshair; } svg.select .el { cursor: pointer; }
-.room { font-family: var(--num); font-size: 17px; fill: var(--ink); } .soft { font-family: var(--num); font-size: 13px; fill: #7a6c4a; } .side { background: var(--paper); border-left: 1px solid var(--line); overflow: auto; padding: 14px; } .fit { position: absolute; right: 10px; bottom: 10px; padding: 0; width: 38px; min-height: 38px; display: grid; place-items: center; }
+.corner { width: 100%; max-width: 420px; } .room { font-family: var(--num); font-size: 17px; fill: var(--ink); } .soft { font-family: var(--num); font-size: 13px; fill: #7a6c4a; } .side { background: var(--paper); border-left: 1px solid var(--line); overflow: auto; padding: 14px; } .fit { position: absolute; right: 10px; bottom: 10px; padding: 0; width: 38px; min-height: 38px; display: grid; place-items: center; }
 .canvas { display: flex; flex-direction: column; } .canvas > svg { flex: 1; min-height: 0; } .canvas > :deep(.options) { position: relative; inset: 0; margin: 0; max-width: none; width: 100%; border-width: 1px 0 0; border-radius: 0; box-shadow: none; } .fit { bottom: auto; top: 8px; right: 8px; }
-@media (max-width: 760px) { .withpanel { grid-template: minmax(0, 1fr) minmax(0, 1fr) / 100%; } .side { border: 0; border-top: 2px solid var(--ink); padding: 10px 12px; } .head { padding: 5px 6px; gap: 5px; } .head button { padding: 5px 8px; min-height: 38px; font-size: 14px; } .title { font-size: 15px; } .seg { width: 100%; } .seg button { flex: 1; padding: 5px 2px; } .long { display: none; } }
+@media (max-width: 760px) { .withpanel { grid-template: minmax(0, 1fr) minmax(0, 1fr) / 100%; } .withpanel.waiting { grid-template: minmax(0, 1fr) auto / 100%; } .side { border: 0; border-top: 2px solid var(--ink); padding: 10px 12px; } .head { padding: 5px 6px; gap: 5px; } .head button { padding: 5px 8px; min-height: 38px; font-size: 14px; } .title { font-size: 15px; } .seg { width: 100%; } .seg button { flex: 1; padding: 5px 2px; } .long { display: none; } }
 </style>

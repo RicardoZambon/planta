@@ -30,7 +30,14 @@ setPhone()
 media.addEventListener('change', setPhone)
 if (ui.phone) ui.view = 'things'
 const panel = computed(() => (ui.view === 'plan' || ui.view === 'space' || (ui.view === 'wall' && ui.tool !== 'drill' && ui.sel !== null)) && (!ui.phone || ui.sheet))
-const go = (v: View) => { ui.view = v; ui.sheet = false; ui.careId = null; if (v !== 'plan' && v !== 'wall') setTool('select'); if (v === 'wall') ui.tool = 'drill'; if (v === 'plan') ui.tool = 'select' }
+const go = (v: View) => {
+  // A second tap on the tab goes back to its first page.
+  if (v === 'things' && ui.view === v) Object.assign(ui, { open: null, thingId: null, query: '', lent: false })
+  ui.view = v; ui.sheet = false; ui.careId = null; if (v !== 'plan' && v !== 'wall') setTool('select'); if (v === 'wall') ui.tool = 'drill'; if (v === 'plan') ui.tool = 'select' }
+onMounted(() => window.addEventListener('pointerdown', e => {
+  // A message must not cover what comes next.
+  if (ui.toast && Date.now() - ui.toast.at > 400 && !(e.target as Element).closest?.('.toast')) ui.toast = null
+}, true))
 onMounted(() => window.addEventListener('keydown', e => {
   const typing = (e.target as Element).closest?.('input, textarea, select')
   if (e.key === 'Escape' && ui.photo) { ui.photo = null; return }
@@ -111,7 +118,7 @@ main { grid-area: main; position: relative; min-width: 0; min-height: 0; overflo
 .panel { grid-area: panel; width: 316px; background: var(--paper); border-left: 1px solid var(--line); padding: 14px; overflow: auto; }
 .phone.app { grid-template: "top" 50px "strip" auto "main" 1fr "rail" auto "tabs" auto / 100%; }
 .phone .top { padding: 0 4px; gap: 2px; } .phone .homebtn { flex: 1; }
-.phone .rail { width: auto; flex-direction: row; overflow-x: auto; border: 0; border-top: 1px solid var(--line); padding: 4px; } .phone .rail button { flex: 0 0 74px; min-height: 52px; font-size: 11px; }
+.phone .rail { width: auto; display: grid; grid-template-columns: repeat(4, 1fr); overflow: visible; border: 0; border-top: 1px solid var(--line); padding: 3px; gap: 2px; } .phone .rail button { min-height: 46px; font-size: 11px; padding: 3px 0; justify-content: center; gap: 1px; }
 .phone .panel { grid-area: main; align-self: end; width: 100%; max-height: 62%; z-index: 7; border: 0; border-top: 2px solid var(--ink); box-shadow: 0 -4px 20px #17302a33; }
 .tabs { grid-area: tabs; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--paper); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
 .tabs button { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px; border-radius: 0; padding: 7px 0 6px; border: 0; border-top: 3px solid transparent; } .tabs button.on { background: none; color: var(--green); border-top-color: var(--tape); font-weight: 600; }

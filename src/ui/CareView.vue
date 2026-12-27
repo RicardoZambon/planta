@@ -65,7 +65,7 @@ function start() {
   </section>
 </template>
 <style scoped>
-.page { height: 100%; overflow: auto; padding: 18px 24px 60px; display: flex; flex-direction: column; gap: 16px; } .page > * { max-width: 640px; width: 100%; } h1 { font-size: 26px; } h2 { font-size: 17px; }
+.page { height: 100%; overflow: auto; padding: 18px 24px 60px; display: flex; flex-direction: column; gap: 16px; } .page > * { max-width: 640px; width: 100%; flex: none; } h1 { font-size: 26px; } h2 { font-size: 17px; }
 .limits { border-left: 4px solid var(--ink); padding: 2px 0 2px 12px; display: flex; flex-direction: column; gap: 8px; align-items: start; }
 .list { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--paper); }
 .due { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; border-radius: 0; border: 0; border-bottom: 1px solid var(--line2); padding: 9px 12px; } .due:last-child { border-bottom: 0; } .due.late { background: var(--brick2); }

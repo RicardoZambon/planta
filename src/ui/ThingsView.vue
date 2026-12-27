@@ -148,7 +148,7 @@ watch(() => furniture.value?.id, id => { divide.value = !!id && !kids.value.leng
 </template>
 <style scoped>
 .things { display: grid; grid-template-columns: 290px 1fr; height: 100%; } .tree { border-right: 1px solid var(--line); background: var(--paper); overflow: auto; padding: 12px; } .tree ul { list-style: none; margin: 0 0 10px; padding: 0; } .tree h3 { margin: 12px 0 4px; } .all { display: block; width: 100%; text-align: left; } .all.on { background: var(--green2); color: var(--ink); border-color: transparent; font-weight: 600; }
-.page { overflow: auto; padding: 18px 24px 60px; display: flex; flex-direction: column; gap: 14px; } .page > * { max-width: 640px; width: 100%; } h1 { font-size: 26px; } .page h2 { font-size: 17px; }
+.page { overflow: auto; padding: 18px 24px 60px; display: flex; flex-direction: column; gap: 14px; } .page > * { max-width: 640px; width: 100%; flex: none; } h1 { font-size: 26px; } .page h2 { font-size: 17px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; } .tile { text-align: left; padding: 12px; min-height: 62px; display: flex; flex-direction: column; } .furn { flex-direction: row; align-items: center; gap: 10px; line-height: 1.25; } .furn svg { flex: none; }
 .list { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--paper); } .add { padding: 8px; } .crumbs { color: var(--ink2); } .crumbs .link { display: inline; }
 .hit { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; border-radius: 0; border-bottom: 1px solid var(--line2); padding: 9px 10px; } .path { display: block; font-size: 13.5px; color: var(--ink2); }

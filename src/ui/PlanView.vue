@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { Floor, Furniture, InWall, Opening, Spot, Vec } from '../core/types'
 import { inWall, uid } from '../core/types'
 import { furnitureKind, layerOf, pointStyle } from '../core/catalog'
@@ -9,7 +9,8 @@ import { dist, dot, mul, sub, unit, add } from '../core/geometry'
 import { snapAlong, snapFurniture, snapPoint, snapRoomCorner, type Snap } from '../core/snap'
 import { parseLength, parseSize } from '../core/units'
 import { faceSpans, frameOf, fromWall, resolveSpot, spanAt, toWall, wallOutline } from '../core/walls'
-import { areaText, cancelPreview, clashes, cm, commit, edit, faces, finishRoute, floor, floorsSorted, name, photoUrl, preview, removeSelected, say, select, setTool, tr, ui, wallFrom } from './app'
+import { roomAt } from '../core/rooms'
+import { areaText, cancelPreview, clashes, cm, commit, edit, faces, finishRoute, floor, floorsSorted, name, photoUrl, preview, removeSelected, say, select, selected, setTool, tr, ui, wallFrom } from './app'
 import { FILLS, ROOM_FILLS, planSymbol } from './symbols'
 import NumField from './NumField.vue'
 import Sign from './Sign.vue'
@@ -50,6 +51,23 @@ onMounted(() => {
 onBeforeUnmount(() => { watcher.disconnect(); window.removeEventListener('keydown', onKey) })
 watch(() => floor.value.id, () => { stopDraft(); fitView() })
 watch(() => [ui.tool, ui.fresh], () => stopDraft())
+/** On a phone the sheet covers the lower part. What was chosen goes to the part that stays free. */
+watch(() => [ui.sel?.id, ui.sheet], async () => {
+  if (!ui.phone || !ui.sheet || !ui.sel) return
+  await nextTick()
+  const s = selected.value, f = floor.value
+  if (!s) return
+  const spot = s.type === 'route' ? s.item.points[0] : s.type === 'point' ? s.item.at : null
+  const w = s.type === 'wall' ? s.item : s.type === 'opening' ? f.walls.find(x => x.id === s.item.wall) : null
+  const face = s.type === 'room' ? faces.value.find(x => x.room?.id === s.item.id) : null
+  const p: Vec | null = spot ? resolveSpot(f, spot) : w ? { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 } : face ? face.label : s.type === 'furniture' ? s.item : null
+  if (!p) return
+  const box = face ? face.poly : w ? [w.a, w.b] : [p]
+  const wide = Math.max(...box.map(q => q.x)) - Math.min(...box.map(q => q.x)), high = Math.max(...box.map(q => q.y)) - Math.min(...box.map(q => q.y))
+  const free = size.h * 0.36
+  cam.k = Math.min(cam.k, (size.w - 40) / Math.max(wide, 1), (free - 20) / Math.max(high, 1))
+  cam.x = p.x; cam.y = p.y + (size.h / 2 - free / 2) / cam.k
+})
 
 // --- Drawing state ---
 const cursor = ref<Vec | null>(null)
@@ -130,12 +148,12 @@ function click(p: Vec) {
     edit(() => f.furniture.push(o)); setTool('select'); select('furniture', o.id)
   } else if (ui.tool === 'point') {
     const at = spotAt(p), k = pointStyle(ui.pointKind)
-    if (!at) { say(tr('Clique perto de uma parede.', 'Click near a wall.')); return }
+    if (!at) { say(tr('Toque perto de uma parede.', 'Tap near a wall.')); return }
     const o = { id: uid(), kind: k.kind, name: '', layer: k.layer, at, w: k.w, h: k.h, circuit: k.layer === 'conduit' ? ui.circuit : null, source: { how: ui.how, note: '' }, photos: [] }
     edit(() => f.points.push(o))
   } else if (ui.tool === 'route') {
     const at = spotAt(p)
-    if (!at) { say(tr('Clique perto de uma parede, ou escolha piso ou teto.', 'Click near a wall, or choose floor or ceiling.')); return }
+    if (!at) { say(tr('Toque perto de uma parede, ou escolha piso ou teto.', 'Tap near a wall, or choose floor or ceiling.')); return }
     addToRoute(at)
   }
 }
@@ -175,14 +193,17 @@ function useTyped() {
     const s = parseSize(typed.value)
     if (!s) { say(tr('Escreva a largura e o comprimento, por exemplo 350 x 400.', 'Write width and length, for example 350 x 400.')); return }
     const p = start.value ?? (floor.value.walls.length ? null : { x: 0, y: 0 })
-    if (!p) { say(tr('Clique primeiro em um canto do cômodo.', 'First click a corner of the room.')); return }
+    if (!p) { say(tr('Toque no desenho, no canto onde o cômodo novo começa. Depois toque em Criar.', 'Tap the drawing at the corner where the new room starts. Then tap Create.')); return }
     const c = cursor.value
     start.value = p
-    finishRoom({ x: p.x + (c && c.x < p.x ? -s[0] : s[0]), y: p.y + (c && c.y < p.y ? -s[1] : s[1]) })
+    // A finger shows no direction. Then the room goes to a side that is still free.
+    const ways = [[1, 1], [1, -1], [-1, 1], [-1, -1]], aimed = c && dist(c, p) > 5
+    const [kx, ky] = aimed ? [c.x < p.x ? -1 : 1, c.y < p.y ? -1 : 1] : ways.find(([i, j]) => [0.1, 0.5, 0.9].every(a => [0.1, 0.5, 0.9].every(b => !roomAt(faces.value, { x: p.x + i * s[0] * a, y: p.y + j * s[1] * b })))) ?? ways[0]
+    finishRoom({ x: p.x + kx * s[0], y: p.y + ky * s[1] })
     fitView()
   } else if (ui.tool === 'wall') {
     const l = parseLength(typed.value)
-    if (!start.value || !snap.value || dist(start.value, snap.value.p) < 1) { say(tr('Clique no início da parede e aponte a direção.', 'Click where the wall starts and point to its direction.')); return }
+    if (!start.value || !snap.value || dist(start.value, snap.value.p) < 1) { say(tr('Toque no início da parede e aponte a direção.', 'Tap where the wall starts and point to its direction.')); return }
     if (!l || l < 2) { say(tr('Escreva um comprimento, por exemplo 350 ou 3,5 m.', 'Write a length, for example 350 or 3.5 m.')); return }
     const from = start.value
     finishWall(add(from, mul(unit(sub(snap.value.p, from)), l)), false)
@@ -444,14 +465,14 @@ const faint = (c: string | null) => ui.circuit !== null && c !== ui.circuit
 const u = computed(() => 1 / cam.k)
 const roomName = (i: number) => faces.value[i].room?.name
 const hint = computed(() => {
-  if (ui.tool === 'room') return start.value ? tr('Clique no canto oposto, ou escreva a medida de dentro: 350 x 400', 'Click the opposite corner, or write the inside size: 350 x 400') : floor.value.walls.length ? tr('Clique em um canto do cômodo', 'Click a corner of the room') : tr('Clique em um canto, ou escreva a medida de dentro: 350 x 400', 'Click a corner, or write the inside size: 350 x 400')
-  if (ui.tool === 'wall') return start.value ? tr('Aponte a direção e clique, ou escreva o comprimento', 'Point and click, or write the length') : tr('Clique onde a parede começa', 'Click where the wall starts')
-  if (ui.tool === 'opening') return tr('Clique na parede, do lado para onde a porta abre', 'Click the wall, on the side where the door opens')
-  if (ui.tool === 'furniture') return tr('Clique para colocar. Perto da parede, o móvel encosta sozinho', 'Click to place it. Near a wall it lines up by itself')
-  if (ui.tool === 'measure') return measure.value ? tr('Clique para medir de novo', 'Click to measure again') : tr('Clique nos dois pontos', 'Click the two points')
-  if (ui.tool === 'scale') return measure.value ? tr('Escreva a distância real entre os pontos', 'Write the real distance between the points') : tr('Clique em dois pontos da imagem com distância conhecida', 'Click two points of the picture with a known distance')
-  if (ui.tool === 'point') return tr('Clique na parede, do lado do cômodo', 'Click the wall, on the side of the room')
-  if (ui.tool === 'route') return ui.routeId ? tr('Continue clicando. O trajeto dobra sozinho nos cantos', 'Keep clicking. The route turns at the corners by itself') : tr('Clique onde o trajeto começa. Ele gruda nas tomadas e registros', 'Click where the route starts. It sticks to sockets and valves')
+  if (ui.tool === 'room') return start.value ? tr('Toque no canto oposto, ou escreva a medida de dentro em cm: 350 x 400', 'Tap the opposite corner, or write the inside size in cm: 350 x 400') : floor.value.walls.length ? tr('Toque no canto onde o cômodo novo começa. Pode ser o canto de outro cômodo', 'Tap the corner where the new room starts. It can be the corner of another room') : tr('Escreva a medida de dentro em cm: 350 x 400. Ou toque em um canto', 'Write the inside size in cm: 350 x 400. Or tap a corner')
+  if (ui.tool === 'wall') return start.value ? tr('Aponte a direção e toque, ou escreva o comprimento', 'Point and tap, or write the length') : tr('Toque onde a parede começa', 'Tap where the wall starts')
+  if (ui.tool === 'opening') return tr('Toque na parede, do lado para onde a porta abre', 'Tap the wall, on the side where the door opens')
+  if (ui.tool === 'furniture') return tr('Toque para colocar. Perto da parede, o móvel encosta sozinho', 'Tap to place it. Near a wall it lines up by itself')
+  if (ui.tool === 'measure') return measure.value ? tr('Toque para medir de novo', 'Tap to measure again') : tr('Toque nos dois pontos', 'Tap the two points')
+  if (ui.tool === 'scale') return measure.value ? tr('Escreva a distância real entre os pontos', 'Write the real distance between the points') : tr('Toque em dois pontos da imagem com distância conhecida', 'Tap two points of the picture with a known distance')
+  if (ui.tool === 'point') return tr('Toque na parede, do lado do cômodo', 'Tap the wall, on the side of the room')
+  if (ui.tool === 'route') return ui.routeId ? tr('Continue tocando. O trajeto dobra sozinho nos cantos', 'Keep tapping. The route turns at the corners by itself') : tr('Toque onde o trajeto começa. Ele gruda nas tomadas e registros', 'Tap where the route starts. It sticks to sockets and valves')
   return ''
 })
 </script>
@@ -560,7 +581,7 @@ const hint = computed(() => {
 
     <div v-if="dimEdge" class="pop">
       <NumField :key="`${dim!.face}:${dim!.edge}`" focus :label="tr('Medida de dentro', 'Inside measure')" :value="dimEdge.l" :min="1" @enter="dim = null" @change="changeDim" />
-      <label class="check"><input v-model="dim!.start" type="checkbox" /><span>{{ tr('Mover a parede do outro lado', 'Move the wall on the other side') }}</span></label>
+      <label class="check"><input v-model="dim!.start" type="checkbox" /><span>{{ tr('Se a parede errada se mover, desfaça e marque aqui', 'If the wrong wall moves, undo and tick this') }}</span></label>
       <button @click="dim = null">{{ tr('Pronto', 'Done') }}</button>
     </div>
     <Teleport defer to="#tool-options" :disabled="ui.phone || !!ui.sel"><ToolOptions v-model:typed="typed" :class="{ aside: !ui.phone && !ui.sel }" :hint="hint" :started="!!start" :measured="!!measure" @use="useTyped" @stop="stopDraft" /></Teleport>

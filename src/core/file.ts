@@ -1,4 +1,4 @@
-import type { CareTarget, Floor, Home, Parent, PhotoInfo, Source, Spot, Vec } from './types'
+import type { CareTarget, Clash, ClashGroup, Floor, Home, Parent, PhotoInfo, Source, Spot, Vec } from './types'
 import { FORMAT, VERSION, inWall } from './types'
 import { isDay } from './care'
 import { LAYERS, POINTS } from './catalog'
@@ -47,6 +47,8 @@ const MIGRATIONS: Record<number, (home: Raw) => void> = {
   },
   // Version 2 had no care records and no marks of the devices.
   2: home => { home.care ??= []; home.seen ??= {}; home.changed ??= '' },
+  // Version 3 could not be shared.
+  3: home => { home.clashes ??= [] },
 }
 
 export function migrate(home: Raw, version: number): Raw {
@@ -126,28 +128,52 @@ const readFloor = (f: Raw, w: string): Floor => ({
   }),
 })
 
+const readCircuit = (x: Raw, p: string) => ({ id: id(x.id, p), name: text(x.name), breaker: text(x.breaker), amps: maybe(x.amps, a => num(a, `${p}.amps`, 0)) })
+const readPlace = (x: Raw, p: string): Home['places'][number] => ({
+  id: id(x.id, p), kind: one(x.kind, ['shelf', 'drawer', 'door', 'box'], `${p}.kind`), name: text(x.name), parent: parent(x.parent, `${p}.parent`),
+  col: num(x.col, `${p}.col`, 0, 99), height: maybe(x.height, h => num(h, `${p}.height`, 0.1)), order: num(x.order, `${p}.order`), photos: strings(x.photos),
+})
+const readThing = (x: Raw, p: string): Home['things'][number] => ({
+  id: id(x.id, p), name: text(x.name), qty: num(x.qty, `${p}.qty`, 0), at: maybe(x.at, a => parent(a, `${p}.at`)), tags: strings(x.tags), note: text(x.note), photos: strings(x.photos),
+  loans: list(x.loans, `${p}.loans`, (l, q) => ({ id: id(l.id, q), to: text(l.to), since: text(l.since), back: maybe(l.back, b => str(b, `${q}.back`)) })),
+})
+const readCare = (x: Raw, p: string): Home['care'][number] => ({
+  id: id(x.id, p), at: maybe(x.at, a => target(a, `${p}.at`)), name: text(x.name),
+  bought: maybe(x.bought, d => day(d, `${p}.bought`)), warranty: maybe(x.warranty, d => day(d, `${p}.warranty`)),
+  tasks: list(x.tasks, `${p}.tasks`, (t, q) => ({ id: id(t.id, q), name: text(t.name), every: maybe(t.every, n => num(n, `${q}.every`, 1, 10000)), unit: one(t.unit, ['day', 'month', 'year'], `${q}.unit`), first: day(t.first, `${q}.first`) })),
+  log: list(x.log, `${p}.log`, (s, q) => ({ id: id(s.id, q), date: day(s.date, `${q}.date`), task: maybe(s.task, t => id(t, q)), text: text(s.text), files: strings(s.files) })),
+  files: strings(x.files), note: text(x.note),
+})
+const GROUPS: readonly ClashGroup[] = ['home', 'floors', 'walls', 'openings', 'rooms', 'furniture', 'routes', 'points', 'circuits', 'places', 'things', 'care']
+const readClash = (x: Raw, p: string): Clash => {
+  const group = one(x.group, GROUPS, `${p}.group`)
+  const other = maybe(x.other, v => {
+    if (!isRaw(v)) return bad(`${p}.other`)
+    if (group === 'home') return { name: str(v.name, p) }
+    if (group === 'floors') return readFloor(v, `${p}.other`)
+    if (group === 'circuits') return readCircuit(v, p)
+    if (group === 'places') return readPlace(v, p)
+    if (group === 'things') return readThing(v, p)
+    if (group === 'care') return readCare(v, p)
+    // The parts of a floor have one reader. An empty floor around the part is enough for it.
+    return (readFloor({ id: 'x', name: '', level: 0, height: 260, slab: 15, [group]: [v] }, p)[group] as unknown[])[0]
+  })
+  const h = isRaw(x.hidden) ? x.hidden : {}
+  const { walls, routes, points } = readFloor({ id: 'x', name: '', level: 0, height: 260, slab: 15, walls: h.walls, routes: h.routes, points: h.points }, `${p}.hidden`)
+  return { id: id(x.id, p), at: text(x.at), group, floor: maybe(x.floor, f => id(f, p)), item: id(x.item, p), name: text(x.name), by: text(x.by), fields: strings(x.fields), other, hidden: { walls, routes, points } }
+}
+
 /** Checks a home and returns a clean copy. It throws when a value is wrong. */
 export function readHome(raw: unknown, repair = false): Home {
   if (!isRaw(raw)) return bad('home')
   const home: Home = {
     id: id(raw.id, 'home.id'), name: text(raw.name),
     floors: list(raw.floors, 'floors', readFloor),
-    circuits: list(raw.circuits, 'circuits', (x, p) => ({ id: id(x.id, p), name: text(x.name), breaker: text(x.breaker), amps: maybe(x.amps, a => num(a, `${p}.amps`, 0)) })),
-    places: list(raw.places, 'places', (x, p) => ({
-      id: id(x.id, p), kind: one(x.kind, ['shelf', 'drawer', 'door', 'box'], `${p}.kind`), name: text(x.name), parent: parent(x.parent, `${p}.parent`),
-      col: num(x.col, `${p}.col`, 0, 99), height: maybe(x.height, h => num(h, `${p}.height`, 0.1)), order: num(x.order, `${p}.order`), photos: strings(x.photos),
-    })),
-    things: list(raw.things, 'things', (x, p) => ({
-      id: id(x.id, p), name: text(x.name), qty: num(x.qty, `${p}.qty`, 0), at: maybe(x.at, a => parent(a, `${p}.at`)), tags: strings(x.tags), note: text(x.note), photos: strings(x.photos),
-      loans: list(x.loans, `${p}.loans`, (l, q) => ({ id: id(l.id, q), to: text(l.to), since: text(l.since), back: maybe(l.back, b => str(b, `${q}.back`)) })),
-    })),
-    care: list(raw.care, 'care', (x, p) => ({
-      id: id(x.id, p), at: maybe(x.at, a => target(a, `${p}.at`)), name: text(x.name),
-      bought: maybe(x.bought, d => day(d, `${p}.bought`)), warranty: maybe(x.warranty, d => day(d, `${p}.warranty`)),
-      tasks: list(x.tasks, `${p}.tasks`, (t, q) => ({ id: id(t.id, q), name: text(t.name), every: maybe(t.every, n => num(n, `${q}.every`, 1, 10000)), unit: one(t.unit, ['day', 'month', 'year'], `${q}.unit`), first: day(t.first, `${q}.first`) })),
-      log: list(x.log, `${p}.log`, (s, q) => ({ id: id(s.id, q), date: day(s.date, `${q}.date`), task: maybe(s.task, t => id(t, q)), text: text(s.text), files: strings(s.files) })),
-      files: strings(x.files), note: text(x.note),
-    })),
+    circuits: list(raw.circuits, 'circuits', readCircuit),
+    places: list(raw.places, 'places', readPlace),
+    things: list(raw.things, 'things', readThing),
+    care: list(raw.care, 'care', readCare),
+    clashes: list(raw.clashes, 'clashes', readClash),
     seen: isRaw(raw.seen) ? Object.fromEntries(Object.entries(raw.seen).map(([k, v]) => [k, num(v, 'seen', 0, 1e15)])) : {},
     changed: text(raw.changed),
     photos: list(raw.photos, 'photos', (x, p): PhotoInfo => ({ id: id(x.id, p), name: text(x.name), mime: str(x.mime, `${p}.mime`), w: num(x.w, `${p}.w`, 0), h: num(x.h, `${p}.h`, 0), added: text(x.added) })),
@@ -230,6 +256,8 @@ export function fromBase64(data: string, mime: string): Blob {
 /** The ids of the photos that the model uses. */
 export function usedPhotos(home: Home): Set<string> {
   const ids = [...home.places, ...home.things].flatMap(x => x.photos)
+  // The version that was set aside keeps its photos too.
+  for (const c of home.clashes) JSON.stringify([c.other, c.hidden], (k, v) => { if ((k === 'photos' || k === 'files') && Array.isArray(v)) ids.push(...v); if (k === 'photo' && typeof v === 'string') ids.push(v); return v })
   for (const c of home.care) ids.push(...c.files, ...c.log.flatMap(s => s.files))
   for (const f of home.floors) {
     ids.push(...[...f.walls, ...f.furniture, ...f.routes, ...f.points].flatMap(x => x.photos))
