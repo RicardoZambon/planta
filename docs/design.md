@@ -5,8 +5,9 @@ Planta is a map of a real home. It answers three questions.
 1. "I want to drill here. What is behind this wall?"
 2. "Where is my drill?"
 3. "Does this wardrobe fit in that room?"
+4. "What needs care soon, and where is its invoice?"
 
-A feature that helps none of the three does not belong here.
+A feature that helps none of the four does not belong here.
 
 ## Data model
 
@@ -22,7 +23,8 @@ There is one model, `Home`. Every view reads it and changes it. Nothing is store
 - **Source** says how a hidden element is known: measured, photo, project or guess.
 - **Place** is a shelf, drawer or box. Its parent is a piece of furniture or another place.
 - **Thing** is in a room, a piece of furniture or a place. It has quantity, tags, photos and loans.
-- **Photos** are stored apart from the model, by id.
+- **Care** is the record of one element: purchase, warranty, papers, tasks and services. When the element goes away, the record stays.
+- **Photos and PDFs** are stored apart from the model, by id.
 
 ## Screens
 
@@ -30,6 +32,7 @@ There is one model, `Home`. Every view reads it and changes it. Nothing is store
 - **3D**: the same model, from above or on foot. Walls can fade.
 - **Wall**: one side of one wall, seen from the front. The drill check lives here.
 - **Things**: search, browse, store, move and lend. This is the first screen on a phone.
+- **Due**: late and coming tasks, warranties, and the care records.
 
 A panel shows the selected element. It is at the side on a desktop and at the bottom on a phone.
 
@@ -42,6 +45,12 @@ A panel shows the selected element. It is at the side on a desktop and at the bo
 - **Undo keeps snapshots.** The model is small, because photos are outside it.
 - **Storage is behind one interface.** The app uses IndexedDB. See [server-plan.md](server-plan.md) for a later home server.
 - **No network.** A content policy in the page blocks outside requests.
+- **Dates are plain days.** They have no time zone. The next date of a task counts from the last service, not from the plan.
+- **No false promise of reminders.** A closed page cannot notify. The app says so and gives a calendar file.
+- **Marks tell which copy is newer.** Each device puts its own mark on a home with each change. A copy is newer only when it has all marks of the other one. Clocks of two devices are never compared.
+- **Import never replaces in silence.** The person sees the differences. The replacement stops when the saved home changed after the comparison.
+- **A new version waits.** The offline worker loads it, checks that page and worker belong together, and waits for the person. It touches only the files of the app, never the homes.
+- **The drill check has property tests.** They invent homes and holes, move each pipe by the error of its record, and demand a warning whenever the hole meets it.
 
 ## Look
 
@@ -55,3 +64,4 @@ The drawing is the hero. The memorable element is the tape measure: every dimens
 4. Routes, wall view and drill check.
 5. Photos and plan image.
 6. Polish, review and README.
+7. Care records, attachments, moving between devices, and use without a connection.
