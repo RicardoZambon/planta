@@ -10,6 +10,7 @@ import { formatArea, formatLength, parseLength, parseSize } from '../src/core/un
 import { allClashes, clashesOf, doorSweep, fitInRoom } from '../src/core/fit.ts'
 import { namedFaces } from '../src/core/rooms.ts'
 import { demoHome } from '../src/core/demo.ts'
+import { crossedOpenings } from '../src/core/walls.ts'
 import { box } from './helpers.ts'
 
 const furniture = (o: Partial<Furniture> = {}): Furniture => ({ id: 'blue', kind: 'cabinet', name: 'Armário azul', x: 60, y: 30, z: 0, rot: 0, w: 90, d: 45, h: 180, color: 0, photos: [], note: '', ...o })
@@ -184,15 +185,18 @@ describe('demo home', () => {
   })
 })
 
-describe('example home', () => {
-  it('has no pipe that crosses a door or a window', () => {
-    for (const f of demoHome('pt').floors) for (const r of f.routes) r.points.forEach((p, i) => {
-      const q = r.points[i + 1]
-      if (!q || !('wall' in p) || !('wall' in q) || p.wall !== q.wall) return
-      for (const o of f.openings.filter(o => o.wall === p.wall)) for (let t = 0; t <= 1; t += 0.01) {
-        const s = p.s + (q.s - p.s) * t, z = p.z + (q.z - p.z) * t
-        expect(Math.abs(s - o.s) < o.w / 2 && z > o.sill && z < o.sill + o.h, `${r.name} / ${o.kind}`).toBe(false)
-      }
-    })
+describe('routes and openings', () => {
+  const door = { id: 'd', wall: 'n', kind: 'door' as const, s: 200, w: 80, h: 210, sill: 0, hinge: 'a' as const, swing: 'L' as const, sliding: false }
+  const at = (s: number, z: number) => ({ wall: 'n', s, z, side: 'L' as const, depth: null })
+  it('sees a pipe that crosses a door', () => {
+    const f = { ...box(), openings: [door] }
+    expect(crossedOpenings(f, [at(100, 30), at(300, 30)])).toEqual([door])
+    expect(crossedOpenings(f, [at(100, 30), at(100, 240), at(300, 240)])).toEqual([])
+    expect(crossedOpenings(f, [at(160, 0), at(160, 260)])).toEqual([])
+    expect(crossedOpenings(f, [at(200, 260), at(200, 100)])).toEqual([door])
+    expect(crossedOpenings(f, [at(150, 200), at(170, 240)])).toEqual([])
+  })
+  it('finds none in the example home', () => {
+    for (const f of demoHome('pt').floors) for (const r of f.routes) expect(crossedOpenings(f, r.points), r.name).toEqual([])
   })
 })

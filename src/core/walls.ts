@@ -190,3 +190,19 @@ export function wallNear(floor: Floor, p: Vec, reach: number): { wall: Wall; s: 
   }
   return best
 }
+
+/** Doors and windows that a route crosses. A pipe cannot run there, so the record is wrong. */
+export function crossedOpenings(floor: Floor, points: Spot[]): Opening[] {
+  return floor.openings.filter(o => points.some((p, i) => {
+    const q = points[i + 1]
+    if (!q || !inWall(p) || !inWall(q) || p.wall !== o.wall || q.wall !== o.wall) return false
+    // Keeps the part of the line that is inside the opening, one axis at a time.
+    let from = 0, to = 1
+    for (const [a, b, low, high] of [[p.s, q.s, o.s - o.w / 2, o.s + o.w / 2], [p.z, q.z, o.sill, o.sill + o.h]]) {
+      if (Math.abs(b - a) < 1e-9) { if (a <= low || a >= high) return false; continue }
+      const t = [(low - a) / (b - a), (high - a) / (b - a)].sort((x, y) => x - y)
+      from = Math.max(from, t[0]); to = Math.min(to, t[1])
+    }
+    return to - from > 1e-6 || (from === 0 && to === 1)
+  }))
+}

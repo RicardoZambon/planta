@@ -5,7 +5,7 @@ import { inWall, uid } from '../core/types'
 import { LAYERS, POINTS, furnitureKind, layerOf, pointStyle } from '../core/catalog'
 import { setEdgeLength, splitWall } from '../core/edit'
 import { dist, dist3 } from '../core/geometry'
-import { faceSpans, frameOf, resolveSpot, sToView, spanAt, viewToS } from '../core/walls'
+import { crossedOpenings, faceSpans, frameOf, resolveSpot, sToView, spanAt, viewToS } from '../core/walls'
 import { addPhoto, areaText, clashes, cm, commit, edit, faces, floor, floorsSorted, flyTo, goSpot, goWall, home, name, openParent, removeSelected, say, select, selected, setTool, tr, ui, wallTitle } from './app'
 import { FILLS, ROOM_FILLS } from './symbols'
 import Icon from './Icon.vue'
@@ -168,6 +168,7 @@ const im = computed(() => floor.value.image)
           <NumField :label="tr('Diâmetro', 'Diameter')" :value="sel.item.diameter" :min="0.1" :max="100" @change="v => edit(() => { (sel!.item as any).diameter = v })" />
         </div>
         <p>{{ tr('Comprimento', 'Length') }}: <b class="num">{{ cm(routeLength) }}</b></p>
+        <p v-if="crossedOpenings(floor, sel.item.points).length" class="warn">{{ tr('Este trajeto cruza uma porta, janela ou vão. Confira as medidas e a altura.', 'This route crosses a door, window or opening. Check its measures and height.') }}</p>
         <button @click="resume">{{ tr('Continuar este trajeto', 'Continue this route') }}</button>
         <details><summary>{{ tr(`Cantos do trajeto (${sel.item.points.length})`, `Corners of the route (${sel.item.points.length})`) }}</summary>
           <div class="stack" style="padding-top: 8px">

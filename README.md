@@ -19,7 +19,7 @@ The first screen offers an empty home, an example home, or a file that you expor
 ## Your data
 
 - Everything stays in your browser, on your device.
-- There is no account and no telemetry. The page makes no network calls, and its content policy blocks them.
+- There is no account and no telemetry. The page makes no network calls. Its content policy blocks every other site.
 - The data belongs to the browser and to the address of the page. Another browser, another device or a moved file starts empty.
 - Cleaning the browser data deletes the home. **Export often**: open the home menu and choose *Export to one file*. The file holds the photos too.
 - To use the home on a phone, export it on the computer and import it there. The two copies do not sync.
