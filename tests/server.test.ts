@@ -28,7 +28,9 @@ describe.each(kinds)('the server on %s', (_kind, make) => {
   const send = (method: string, path: string, body?: unknown, cookie = '', headers: Record<string, string> = {}) => fetch(`${url}${path}`, {
     method, headers: { ...(method === 'GET' ? {} : { 'x-planta': '1' }), cookie, ...headers }, body: body === undefined ? undefined : body instanceof Uint8Array ? (body as unknown as BodyInit) : JSON.stringify(body) })
   const cookieOf = (r: Response) => r.headers.get('set-cookie')!.split(';')[0]
-  const put = (h: Home, rev: number, cookie: string) => send('PUT', `/api/homes/${h.id}`, { rev, version: VERSION, home: h }, cookie)
+  let count = 0
+  /** Saves over the version `was`. Each new version gets the next tag: v1, v2 and so on. */
+  const put = (h: Home, was: string, cookie: string) => send('PUT', `/api/homes/${h.id}`, { was, tag: `v${++count}`, version: VERSION, home: h }, cookie)
   let ana = '', bia = ''
 
   it('tells the page that a server is there, and shows no data without a login', async () => {
@@ -60,22 +62,23 @@ describe.each(kinds)('the server on %s', (_kind, make) => {
   })
   it('keeps the newest home, and never lets an old copy write over it', async () => {
     const h = newHome('Casa', 'Térreo'); h.id = 'casa'
-    const first = await (await put(h, 0, ana)).json(); expect(first).toMatchObject({ rev: 1, by: 'Ana', name: 'Casa' })
-    expect((await put(h, 0, bia)).status).toBe(409)
+    const first = await (await put(h, '', ana)).json(); expect(first).toMatchObject({ rev: 1, tag: 'v1', by: 'Ana', name: 'Casa' })
+    expect((await put(h, '', bia)).status).toBe(409)
     // Two people save at the same time. One of them must hear that it was too late.
-    const both = await Promise.all([put({ ...h, name: 'A' }, 1, ana), put({ ...h, name: 'B' }, 1, bia)])
+    const both = await Promise.all([put({ ...h, name: 'A' }, 'v1', ana), put({ ...h, name: 'B' }, 'v1', bia)])
     expect(both.map(r => r.status).sort()).toEqual([200, 409])
     const now = await (await send('GET', '/api/homes/casa', undefined, bia)).json()
     expect(now.rev).toBe(2); expect(now.home.name).toBe(both[0].status === 200 ? 'A' : 'B'); expect(now.home.floors[0].name).toBe('Térreo')
-    expect(await (await send('GET', '/api/homes/casa?have=2', undefined, ana)).json()).toMatchObject({ same: true, rev: 2 })
+    expect(await (await send('GET', `/api/homes/casa?have=${now.tag}`, undefined, ana)).json()).toMatchObject({ same: true, rev: 2 })
+    expect(await (await send('GET', `/api/homes/casa?base=v1&sent=nothing`, undefined, ana)).json()).toMatchObject({ known: true, arrived: false })
     const old = await (await send('GET', '/api/homes/casa/versions', undefined, ana)).json(); expect(old.map((v: { rev: number }) => v.rev)).toEqual([2, 1])
     expect((await (await send('GET', '/api/homes/casa/versions/1', undefined, ana)).json()).home.name).toBe('Casa')
   })
   it('refuses a home from another version of the app, or a damaged one', async () => {
     const h = { ...newHome('Casa', 'T'), id: 'casa' }
-    expect((await send('PUT', '/api/homes/casa', { rev: 2, version: VERSION - 1, home: h }, ana)).status).toBe(426)
-    expect((await send('PUT', '/api/homes/casa', { rev: 2, version: VERSION, home: { ...h, floors: 'x' } }, ana)).status).toBe(400)
-    expect((await send('PUT', '/api/homes/other', { rev: 0, version: VERSION, home: h }, ana)).status).toBe(400)
+    expect((await send('PUT', '/api/homes/casa', { was: 'v3', tag: 'x', version: VERSION - 1, home: h }, ana)).status).toBe(426)
+    expect((await send('PUT', '/api/homes/casa', { was: 'v3', tag: 'x', version: VERSION, home: { ...h, floors: 'x' } }, ana)).status).toBe(400)
+    expect((await send('PUT', '/api/homes/other', { was: '', tag: 'x', version: VERSION, home: h }, ana)).status).toBe(400)
     expect((await (await send('GET', '/api/homes/casa', undefined, ana)).json()).rev).toBe(2)
   })
   it('stores files once, and never shows them as a page', async () => {
@@ -90,11 +93,12 @@ describe.each(kinds)('the server on %s', (_kind, make) => {
     expect((await send('GET', '/api/homes/%E0%A4%A/files', undefined, ana)).status).toBe(400)
     expect(await readdir(dir)).toEqual(['casa'])
   })
-  it('keeps a removed home, and goes on counting when it comes back', async () => {
+  it('keeps a removed home, and forgets its versions for the devices', async () => {
     const h = { ...newHome('Outra', 'T'), id: 'outra' }
-    await put(h, 0, ana); await send('DELETE', '/api/homes/outra', undefined, ana)
+    const { tag } = await (await put(h, '', ana)).json(); await send('DELETE', '/api/homes/outra', undefined, ana)
     expect((await send('GET', '/api/homes/outra', undefined, ana)).status).toBe(404); expect((await (await send('GET', '/api/homes', undefined, ana)).json()).map((x: { id: string }) => x.id)).toEqual(['casa'])
-    expect((await put(h, 1, ana)).status).toBe(409); expect((await (await put(h, 0, ana)).json()).rev).toBe(2)
+    expect((await put(h, tag, ana)).status).toBe(409); expect((await (await put(h, '', ana)).json()).rev).toBe(2)
+    expect(await (await send('GET', `/api/homes/outra?base=${tag}`, undefined, ana)).json()).toMatchObject({ known: false })
   })
   it('ends the sessions of a person whose password changed or who was removed', async () => {
     const r = await send('POST', '/api/people', { name: 'Bia', password: 'a new password', code: CODE }); expect(r.status).toBe(200)
@@ -104,15 +108,21 @@ describe.each(kinds)('the server on %s', (_kind, make) => {
   })
   it('deletes old files that no version uses, and removed homes, only after 60 days', async () => {
     const files = new Files(dir), day = (n: number) => ({ store, files, now: () => new Date(Date.now() + n * 864e5) })
-    const h = (await (await send('GET', '/api/homes/casa', undefined, ana)).json()) as { rev: number; home: Home }, data = new Uint8Array([1])
-    h.home.things.push({ id: 't', name: 'x', qty: 1, at: null, tags: [], note: '', photos: ['foto-1'], loans: [] }); expect((await put(h.home, h.rev, ana)).status).toBe(200)
-    await send('PUT', '/api/homes/casa/files/loose', data, ana); await send('PUT', '/api/homes/outra/files/o', data, ana); await send('DELETE', '/api/homes/outra', undefined, ana)
-    await clean(day(59)); expect(Object.keys(await files.sizes('casa')).sort()).toEqual(['foto-1', 'loose']); expect(await files.sizes('outra')).toEqual({ o: 1 })
-    await clean(day(61)); expect(await files.sizes('casa')).toHaveProperty('foto-1'); expect(await files.sizes('casa')).not.toHaveProperty('loose'); expect((await readdir(dir))).toEqual(['casa'])
+    const h = (await (await send('GET', '/api/homes/casa', undefined, ana)).json()) as { tag: string; home: Home }, data = new Uint8Array([1])
+    h.home.things.push({ id: 't', name: 'x', qty: 1, at: null, tags: [], note: '', photos: ['foto-1'], loans: [] }); expect((await put(h.home, h.tag, ana)).status).toBe(200)
+    await send('PUT', '/api/homes/casa/files/loose', data, ana); await send('PUT', '/api/homes/outra/files/o', data, ana); await send('PUT', '/api/homes/nobody/files/o', data, ana); await send('DELETE', '/api/homes/outra', undefined, ana)
+    await clean(day(59)); expect(Object.keys(await files.sizes('casa')).sort()).toEqual(['foto-1', 'loose']); expect(await files.sizes('outra')).toEqual({ o: 1 }); expect(await files.sizes('nobody')).toEqual({ o: 1 })
+    await clean(day(61)); expect(await files.sizes('casa')).toHaveProperty('foto-1'); expect(await files.sizes('casa')).not.toHaveProperty('loose'); expect(await files.sizes('nobody')).toEqual({}); expect(await readdir(dir)).not.toContain('outra')
+  })
+  it('stores text that a database does not like', async () => {
+    const h = { ...newHome('Zero \0 half \ud83d', 'T\0\ud83d'), id: 'odd' }; expect((await put(h, '', ana)).status).toBe(200)
+    expect((await (await send('GET', '/api/homes/odd', undefined, ana)).json()).home.floors[0].name).toBe('T\0\ud83d')
+    for (const name of ['.', '..', '\0']) expect((await send('POST', '/api/people', { name, password: WORD }, ana)).status).toBe(400)
   })
   it('slows down guesses, and forgets a session after half a year', async () => {
     const guess = () => send('POST', '/api/login', { name: 'Ana', password: 'wrong wrong' })
-    for (let i = 0; i < 5; i++) expect((await guess()).status).toBe(401)
+    // All at once does not help.
+    const all = await Promise.all(Array.from({ length: 40 }, guess)); expect(all.filter(r => r.status === 401)).toHaveLength(5); expect(all.filter(r => r.status === 429)).toHaveLength(35)
     expect((await guess()).status).toBe(429); expect((await send('POST', '/api/login', { name: 'Ana', password: WORD })).status).toBe(429)
     clock += 11e3; expect((await send('POST', '/api/login', { name: 'Ana', password: WORD })).status).toBe(200)
     clock += 181 * 864e5; expect((await send('GET', '/api/homes', undefined, ana)).status).toBe(401)

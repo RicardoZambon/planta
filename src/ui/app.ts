@@ -123,10 +123,24 @@ export function edit<T>(change: (h: Home) => T): T {
 /** Shows a change without a step in the undo list. Call commit at the end. */
 export function preview(change: (h: Home) => void): void { dragging = true; change(doc.home); touched.value++ }
 let dragging = false
-/** True while a drag is not finished. Nothing else may change the home then. */
-export const isDragging = () => dragging
+// A view copies the floor when a finger goes down, and puts that copy back while it moves. A change from another
+// device in between would be undone. So the home does not change from outside while anything is pressed.
+const pressed = new Set<number>()
+export function watchPointers() {
+  const on = (type: string, f: (e: PointerEvent) => void) => window.addEventListener(type, f as EventListener, true)
+  on('pointerdown', e => { pressed.add(e.pointerId) })
+  for (const t of ['pointerup', 'pointercancel']) on(t, e => {
+    pressed.delete(e.pointerId)
+    // A view that closed during a drag cannot finish it.
+    setTimeout(() => { if (dragging && !pressed.size) cancelPreview() })
+  })
+  on('pointermove', e => { if (e.pointerType === 'mouse' && !e.buttons) pressed.clear() })
+  window.addEventListener('blur', () => pressed.clear())
+}
+/** True while a person drags or types. Nothing else may change the home then. */
+export const isBusy = () => dragging || pressed.size > 0 || hooks.typing()
 /** The shared home of a server listens here. Without a server nobody does. */
-export const hooks = { changed: () => {}, opened: () => {}, removing: async (_id: string) => {} }
+export const hooks = { changed: () => {}, opened: () => {}, typing: () => false, removing: async (_id: string) => {} }
 
 /** Forgets every choice whose target is gone, so that new records cannot point to it. */
 function dropLost() {
@@ -178,8 +192,8 @@ function newDevice(keep: boolean): string {
 function touch() {
   mark = { seen: { ...mark.seen, [device]: Math.max(Date.now(), (mark.seen[device] ?? 0) + 1) }, changed: new Date().toISOString() }
 }
-/** A full copy of the open home, with its marks. */
-const snapshot = (): Home => ({ ...(JSON.parse(JSON.stringify(raw())) as Home), seen: { ...mark.seen }, changed: mark.changed })
+/** A full copy of the open home, with its marks. A drag that is not finished does not count. */
+const snapshot = (): Home => ({ ...((dragging && log.current<Home>()) || (JSON.parse(JSON.stringify(raw())) as Home)), seen: { ...mark.seen }, changed: mark.changed })
 
 function saveSoon() {
   changes++
@@ -225,14 +239,16 @@ function apply(h: Home, revision: number) {
 /**
  * The open home after everything is saved. When another tab saved in between, its changes are joined first.
  * Null when the home is not here any more.
+ * 'busy' when the person must finish something first.
  * `stored` is false when the storage does not have exactly this copy.
  */
-export async function copyToJoin(me: string): Promise<{ home: Home; at: number; stored: boolean } | null> {
+export async function copyToJoin(me: string): Promise<{ home: Home; at: number; stored: boolean } | 'busy' | null> {
   // A save without a change would look like new work to another tab.
   if (ui.save === 'saved') await queue; else await saveNow()
   const id = doc.home.id, found = await storage.load(id)
   if (!found || doc.home.id !== id) return null
   if (found.rev !== rev && savedCopy) {
+    if (isBusy()) return 'busy'
     const joined = join(savedCopy, snapshot(), found.home, { me, they: me }).home
     savedCopy = found.home; savedSeen = found.home.seen
     if (ui.save !== 'memory') ui.save = 'saved'
@@ -242,9 +258,9 @@ export async function copyToJoin(me: string): Promise<{ home: Home; at: number; 
   return { home: snapshot(), at: changes, stored: isStored() }
 }
 const isStored = () => (ui.save as SaveState) === 'saved' || ui.save === 'memory'
-/** Takes the joined copy over. `from` is the copy that went into it. Returns false when it could not be stored. */
+/** Takes the joined copy over. `from` is the copy that went into it. Returns false when it could not be stored, or the person is busy. */
 export async function takeJoined(joined: Home, from: { home: Home; at: number }, me: string): Promise<boolean> {
-  if (doc.home.id !== joined.id) return false
+  if (doc.home.id !== joined.id || isBusy()) return false
   // The person can have changed something while the server answered.
   const next = changes === from.at ? joined : join(from.home, snapshot(), joined, { me, they: me }).home
   apply(next, rev)
@@ -252,8 +268,10 @@ export async function takeJoined(joined: Home, from: { home: Home; at: number },
   await saveNow()
   return isStored()
 }
-export const readFileHere = (id: string) => storage.getPhoto(doc.home.id, id)
-export const filesHere = () => storage.listPhotos(doc.home.id)
+export const readFileHere = (home: string, id: string) => storage.getPhoto(home, id)
+export const filesHere = (home: string) => storage.listPhotos(home)
+/** The copy in the storage. */
+export const storedHome = async (id: string) => (await storage.load(id))?.home ?? null
 export async function storeFile(home: string, id: string, data: Blob) { await storage.putPhoto(home, id, data); forgetPhoto(`${home}/${id}`) }
 export const isHere = async (id: string) => (await storage.load(id).catch(() => null)) !== null
 export const storeHome = (h: Home) => storage.replace(h, new Map(), 0)

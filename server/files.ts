@@ -15,6 +15,14 @@ export class Files {
     const names = await readdir(this.path(home)).catch(() => [])
     return Object.fromEntries(await Promise.all(names.filter(n => ID.test(n)).map(async n => [n, (await stat(this.path(home, n))).size] as const)))
   }
+  /** The homes that have a folder. */
+  async homes(): Promise<string[]> { return (await readdir(this.root).catch(() => [])).filter(n => ID.test(n)) }
+  /** The size of all files of all homes. */
+  async total(): Promise<number> { let n = 0; for (const h of await this.homes()) for (const x of Object.values(await this.sizes(h))) n += x; return n }
+  /** Deletes what a broken upload left behind. */
+  async sweep(home: string, before: Date): Promise<void> {
+    for (const n of await readdir(this.path(home)).catch(() => [])) if (!ID.test(n) && (await stat(join(this.path(home), n))).mtime < before) await rm(join(this.path(home), n), { force: true })
+  }
   async remove(home: string, id = '') { await rm(this.path(home, id), { recursive: true, force: true }) }
   /** When a file came in. */
   async added(home: string, id: string): Promise<Date> { return (await stat(this.path(home, id))).mtime }

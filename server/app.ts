@@ -7,7 +7,7 @@ import { Files, ID } from './files'
 import { DAYS, newToken, type Store } from './store'
 
 const SESSION_DAYS = 180
-const HOME_BYTES = 20e6, FILE_BYTES = 25e6, ALL_FILES = 250e6
+const HOME_BYTES = 20e6, FILE_BYTES = 25e6, ALL_FILES = 250e6, DISK = 5e9
 const COOKIE = 'planta_session'
 
 export interface Options {
@@ -26,7 +26,17 @@ class Refused extends Error {
 }
 
 const N = 1 << 15
-const derive = (password: string, salt: Buffer, n: number) => new Promise<Buffer>((ok, no) => scrypt(password.normalize('NFKC'), salt, 32, { N: n, r: 8, p: 1, maxmem: 256 * n * 8 }, (e, k) => (e ? no(e) : ok(k))))
+let hashing = 0
+const waiting: (() => void)[] = []
+/** Hashes are slow on purpose. Only two run at once, so that strangers cannot stop the server for the family. */
+async function derive(password: string, salt: Buffer, n: number): Promise<Buffer> {
+  if (hashing >= 2) {
+    if (waiting.length >= 10) throw new Refused(429, 'wait 5')
+    await new Promise<void>(ok => waiting.push(ok))
+  } else hashing++
+  try { return await slow(password, salt, n) } finally { const next = waiting.shift(); if (next) next(); else hashing-- }
+}
+const slow = (password: string, salt: Buffer, n: number) => new Promise<Buffer>((ok, no) => scrypt(password.normalize('NFKC'), salt, 32, { N: n, r: 8, p: 1, maxmem: 256 * n * 8 }, (e, k) => (e ? no(e) : ok(k))))
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16)
   return `scrypt$${N}$${salt.toString('base64')}$${(await derive(password, salt, N)).toString('base64')}`
@@ -40,21 +50,22 @@ async function isPassword(password: string, stored: string | null): Promise<bool
 const sha = (s: string) => createHash('sha256').update(s).digest()
 const sameText = (a: string, b: string) => timingSafeEqual(sha(a), sha(b))
 
-/** Slows down guesses: five wrong ones, then a wait that doubles up to 15 minutes. */
+/**
+ * Slows down guesses: after some wrong ones, a wait that doubles up to 15 minutes.
+ * A try counts before the password is checked. So many guesses at the same moment do not help.
+ */
 class Brake {
   private tries = new Map<string, { n: number; until: number }>()
-  check(keys: string[], now: number) {
-    const wait = Math.max(0, ...keys.map(k => (this.tries.get(k)?.until ?? 0) - now))
+  take(keys: [string, number][], now: number) {
+    const wait = Math.max(0, ...keys.map(([k]) => (this.tries.get(k)?.until ?? 0) - now))
     if (wait > 0) throw new Refused(429, `wait ${Math.ceil(wait / 1000)}`)
-  }
-  failed(keys: string[], now: number) {
     if (this.tries.size > 5000) for (const [k, t] of this.tries) if (t.until < now) this.tries.delete(k)
-    for (const k of keys) {
+    for (const [k, free] of keys) {
       const n = (this.tries.get(k)?.n ?? 0) + 1
-      this.tries.set(k, { n, until: n < 5 ? 0 : now + Math.min(9e5, 1e4 * 2 ** (n - 5)) })
+      this.tries.set(k, { n, until: n < free ? 0 : now + Math.min(9e5, 1e4 * 2 ** (n - free)) })
     }
   }
-  worked(keys: string[]) { for (const k of keys) this.tries.delete(k) }
+  worked(keys: [string, number][]) { for (const [k] of keys) this.tries.delete(k) }
 }
 
 const read = (q: IncomingMessage, limit: number) => new Promise<Buffer>((ok, no) => {
@@ -77,7 +88,12 @@ const text = (v: unknown, what: string, min: number, max: number): string => {
   return v
 }
 /** Names are compared as people read them. "Ana " and "Ana" are one person. */
-const personName = (v: unknown) => text(typeof v === 'string' ? v.normalize('NFKC').trim().replace(/\s+/g, ' ') : v, 'name', 1, 40)
+const personName = (v: unknown) => {
+  const n = text(typeof v === 'string' ? v.toWellFormed().normalize('NFKC').replace(/[\s\p{Cc}]+/gu, ' ').trim() : v, 'name', 1, 40)
+  // A browser takes these for a folder in an address. Nobody could remove such a person.
+  if (n === '.' || n === '..') throw new Refused(400, 'name')
+  return n
+}
 
 /**
  * Runs once a day. Removed homes go away for good after DAYS.
@@ -86,6 +102,12 @@ const personName = (v: unknown) => text(typeof v === 'string' ? v.normalize('NFK
 export async function clean({ store, files, now = () => new Date() }: Pick<Options, 'store' | 'files' | 'now'>): Promise<void> {
   const before = new Date(now().getTime() - DAYS * 864e5)
   for (const id of await store.purge(before)) await files.remove(id)
+  const known = new Set(await store.ids())
+  for (const id of await files.homes()) {
+    await files.sweep(id, before)
+    // The files of a home come first. When the home never came, they belong to nobody.
+    if (!known.has(id)) for (const f of Object.keys(await files.sizes(id))) if ((await files.added(id, f)) < before) await files.remove(id, f)
+  }
   for (const { id } of await store.homes()) {
     const old: string[] = []
     for (const f of Object.keys(await files.sizes(id))) if ((await files.added(id, f)) < before) old.push(f)
@@ -120,14 +142,14 @@ export function createApp({ store, files, code, site, now = () => new Date() }: 
       // Another page cannot send this header without asking first, and this server never says yes.
       if (q.headers['x-planta'] !== '1') throw new Refused(403, 'header')
       const origin = q.headers.origin
-      if (origin && new URL(origin).host !== q.headers.host) throw new Refused(403, 'origin')
+      if (origin && (!URL.canParse(origin) || new URL(origin).host !== q.headers.host)) throw new Refused(403, 'origin')
     }
     const from = q.socket.remoteAddress ?? '', at = now().getTime()
     if (route === 'POST login') {
       const b = await json(q), name = personName(b.name), password = text(b.password, 'password', 1, 200)
-      const keys = [`from ${from}`, `name ${name}`]
-      brake.check(keys, at)
-      if (!(await isPassword(password, await store.password(name)))) { brake.failed(keys, at); throw new Refused(401, 'wrong') }
+      const keys: [string, number][] = [[`from ${from}`, 20], [`name ${from} ${name}`, 5]]
+      brake.take(keys, at)
+      if (!(await isPassword(password, await store.password(name)))) throw new Refused(401, 'wrong')
       brake.worked(keys)
       await open(q, s, name)
       return { user: name }
@@ -136,10 +158,10 @@ export function createApp({ store, files, code, site, now = () => new Date() }: 
     if (route === 'GET me') return { user, first: !user && !(await store.users()).length, version: VERSION }
     if (route === 'POST people') {
       const b = await json(q), name = personName(b.name), password = text(b.password, 'password', 8, 200)
-      const typed = typeof b.code === 'string' ? b.code.trim() : '', keys = [`code ${from}`, 'code']
+      const typed = typeof b.code === 'string' ? b.code.trim() : '', keys: [string, number][] = [[`code ${from}`, 5]]
       if (typed) {
-        brake.check(keys, at)
-        if (!code || !sameText(typed, code)) { brake.failed(keys, at); throw new Refused(401, 'code') }
+        brake.take(keys, at)
+        if (!code || !sameText(typed, code)) throw new Refused(401, 'code')
         brake.worked(keys)
       } else if (!user) throw new Refused(401, 'code')
       // Who is inside can add a person or change their own password. The code can also replace a forgotten one.
@@ -167,7 +189,10 @@ export function createApp({ store, files, code, site, now = () => new Date() }: 
         const h = await store.home(id)
         if (!h) throw new Refused(404, 'home')
         const { body, version, ...head } = h
-        return Number(query.get('have')) === h.rev ? { ...head, same: true } : { ...head, version, home: body }
+        if (query.get('have') === h.tag) return { ...head, same: true, known: true }
+        // The device asks about two versions: the last one that it had, and one that it sent without getting an answer.
+        const has = (k: string) => { const t = query.get(k); return t ? store.hasTag(id, t) : false }
+        return { ...head, known: await has('base'), arrived: await has('sent'), version, home: body }
       }
       if (method === 'PUT') {
         const b = await json(q, HOME_BYTES)
@@ -175,8 +200,8 @@ export function createApp({ store, files, code, site, now = () => new Date() }: 
         if (b.version !== VERSION) throw new Refused(426, 'version')
         let home: ReturnType<typeof readHome>
         try { home = readHome(b.home) } catch (e) { if (e instanceof FileError) throw new Refused(400, `home ${e.where}`); throw e }
-        if (home.id !== id || !Number.isInteger(b.rev)) throw new Refused(400, 'id')
-        const saved = await store.saveHome(id, b.rev as number, { name: home.name, version: VERSION, body: home, by: user })
+        if (home.id !== id || typeof b.was !== 'string' || typeof b.tag !== 'string' || !ID.test(b.tag)) throw new Refused(400, 'id')
+        const saved = await store.saveHome(id, b.was, b.tag, { name: home.name.toWellFormed().replaceAll('\0', ''), version: VERSION, body: home, by: user })
         if (!saved) throw new Refused(409, 'rev')
         return saved
       }
@@ -200,9 +225,11 @@ export function createApp({ store, files, code, site, now = () => new Date() }: 
       if (method === 'PUT') {
         const all = await files.sizes(id)
         if (item in all) { await read(q, FILE_BYTES); return {} }
+        const room = Math.min(ALL_FILES - Object.values(all).reduce((n, x) => n + x, 0), DISK - (await files.total()))
+        if (Number(q.headers['content-length'] ?? 0) > room) throw new Refused(413, 'full')
         const data = await read(q, FILE_BYTES)
         if (!data.length) throw new Refused(400, 'empty')
-        if (Object.values(all).reduce((n, x) => n + x, data.length) > ALL_FILES) throw new Refused(413, 'full')
+        if (data.length > room) throw new Refused(413, 'full')
         await files.write(id, item, data)
         return {}
       }

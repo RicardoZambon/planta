@@ -13,9 +13,12 @@ import { MemoryStorage } from '../src/core/storage.ts'
 // Two devices and one real server in this process. Only the browser storage is replaced.
 const h = vi.hoisted(() => ({ store: null as any, kept: new Map<string, string>() }))
 vi.mock('../src/core/storage', async original => ({ ...(await original<typeof import('../src/core/storage.ts')>()), BrowserStorage: { open: async () => h.store } }))
-const doc = { hidden: true, activeElement: null, createElement: () => ({}), documentElement: { lang: '' }, addEventListener: () => {} }
+const doc = { hidden: true, activeElement: null as unknown, createElement: () => ({}), documentElement: { lang: '' }, addEventListener: (t: string, f: () => void) => { if (t === 'input') inputs.push(f) } }
+const inputs: (() => void)[] = []
 vi.stubGlobal('document', doc)
-vi.stubGlobal('window', { addEventListener: () => {}, setTimeout: (f: () => void, ms: number) => setTimeout(f, ms) })
+const pointers: [string, (e: unknown) => void][] = []
+const press = (type: string) => { for (const [t, f] of pointers) if (t === type) f({ pointerId: 1, pointerType: 'mouse', buttons: 1 }) }
+vi.stubGlobal('window', { addEventListener: (t: string, f: (e: unknown) => void) => { pointers.push([t, f]) }, setTimeout: (f: () => void, ms: number) => setTimeout(f, ms) })
 vi.stubGlobal('localStorage', { getItem: (k: string) => h.kept.get(k) ?? null, setItem: (k: string, v: string) => h.kept.set(k, v), removeItem: (k: string) => h.kept.delete(k) })
 vi.stubGlobal('confirm', () => true)
 
@@ -28,11 +31,15 @@ class Rows implements Bases {
 }
 type App = typeof import('../src/ui/app.ts'); type Shared = typeof import('../src/ui/shared.ts')
 interface Device { app: App; s: Shared; store: MemoryStorage; bases: Rows; kept: Map<string, string>; jar: { cookie: string }; round: () => Promise<void> }
+/** Runs before a request, for things that a person does during a round. */
+let hook: ((path: string, method: string) => unknown) | null = null
+let ms: MemoryStore, files: Files
 let server: Server, dir: string, url = '', online = true, down: ((path: string, method: string) => boolean) | null = null, active: Device['jar'] = { cookie: '' }
 const real = globalThis.fetch
 vi.stubGlobal('fetch', async (to: string, o: RequestInit & { method: string }) => {
   if (!online) throw new TypeError('offline')
-  const jar = active, r = await real(to, { ...o, headers: { ...(o.headers as Record<string, string>), cookie: jar.cookie } })
+  const jar = active; await hook?.(to, o.method)
+  const r = await real(to, { ...o, headers: { ...(o.headers as Record<string, string>), cookie: jar.cookie } })
   const c = r.headers.get('set-cookie'); if (c) jar.cookie = c.split(';')[0]
   // The server did its work, but the answer never arrives.
   if (down?.(to, o.method)) { down = null; throw new TypeError('broken') }
@@ -55,9 +62,10 @@ async function open(d?: Device): Promise<Device> {
 const on = (d: Device) => { h.kept = d.kept; active = d.jar; return d }
 let pc: Device, phone: Device
 beforeEach(async () => {
-  online = true; down = null
+  online = true; down = null; hook = null; doc.activeElement = null
   server?.close()
-  const app = createApp({ store: new MemoryStore(), files: new Files(await mkdtemp(join(dir, 'f'))), code: 'the-setup-code', site: new Map() })
+  ms = new MemoryStore(); files = new Files(await mkdtemp(join(dir, 'f')))
+  const app = createApp({ store: ms, files, code: 'the-setup-code', site: new Map() })
   server = createServer((q, r) => void app(q, r)); await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok))
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   pc = await open()
@@ -75,8 +83,8 @@ it('brings the home to the phone, and changes go both ways', async () => {
   on(pc); pc.app.edit(x => { x.things[1].name = 'Do computador' }); await pc.round(); expect(thing(pc).name).toBe('Do celular')
   await phone.round(); expect(thing(phone, 1).name).toBe('Do computador'); expect(phone.app.home.value.clashes).toEqual([])
   // Nothing changed since. So nothing new is saved on the server.
-  const rev = (await phone.bases.load(phone.app.home.value.id))!.rev
-  await pc.round(); await phone.round(); await pc.round(); expect((await pc.bases.load(pc.app.home.value.id))!.rev).toBe(rev)
+  const { tag } = (await phone.bases.load(phone.app.home.value.id))!
+  await pc.round(); await phone.round(); await pc.round(); expect((await pc.bases.load(pc.app.home.value.id))!.tag).toBe(tag)
 })
 it('works without a connection, says how old the copy is, and joins later', async () => {
   online = false
@@ -142,4 +150,87 @@ it('asks for the login again, and deletes from the device only what the server h
   await phone.s.logout(true); expect(phone.app.home.value.name).toBe('Espera'); expect(await phone.store.list()).toHaveLength(1)
   await phone.s.login('Bia', 'password-two'); await phone.round(); await phone.s.logout(true); expect(await phone.store.list()).toHaveLength(0); expect(phone.app.ui.ready).toBe(false)
   await pc.round(); expect(pc.app.home.value.name).toBe('Espera')
+})
+
+// --- Cases that a review found. Each of them once lost something. ---
+
+const pipe = (d: Device, id: string) => { on(d); d.app.edit(x => { x.floors[0].routes.push({ ...JSON.parse(JSON.stringify(x.floors[0].routes[0])), id, name: id }) }) }
+const has = (d: Device, id: string) => d.app.home.value.floors[0].routes.some(r => r.id === id)
+const onServer = async (id: string) => JSON.stringify((await ms.home(id))?.body)
+const chair = (d: Device) => d.app.home.value.floors.find(f => f.furniture.length)!.furniture[0]
+const during = (f: () => unknown, match = 'have=') => { hook = (u, m) => { if (m !== 'GET' || !u.includes(match)) return null; hook = null; return f() } }
+const photo = (d: Device) => { d.app.edit(x => { x.photos.push({ id: 'foto', name: '', mime: 'image/png', w: 1, h: 1, added: '' }); x.things[0].photos.push('foto') }) }
+const inner = () => ms as unknown as { rows: Map<string, unknown[]>; tags: Map<string, Set<string>> }
+
+it('brings back newer work when an old copy goes to the server again', async () => {
+  const id = pc.app.home.value.id
+  pipe(phone, 'PIPE'); await phone.round(); await ms.removeHome(id)
+  on(pc); await pc.round(); expect(pc.s.shared.state).toBe('gone'); await pc.s.shareHome()
+  await phone.round(); await pc.round(); expect([has(phone, 'PIPE'), has(pc, 'PIPE'), pc.app.home.value.clashes.length]).toEqual([true, true, 0])
+})
+it('loses nothing when the database goes back to a backup', async () => {
+  const id = pc.app.home.value.id, rows = [...inner().rows.get(id)!], tags = new Set(inner().tags.get(id))
+  const back = () => { inner().rows.set(id, [...rows]); inner().tags.set(id, new Set(tags)) }
+  pipe(phone, 'PIPE'); await phone.round(); await pc.round(); back()
+  await phone.round(); expect(has(phone, 'PIPE')).toBe(true); expect(await onServer(id)).toContain('PIPE')
+  // The same count, but other content.
+  back(); on(phone); phone.app.edit(x => { x.name = 'n' }); await phone.round(); back()
+  pipe(pc, 'PIPE2'); await pc.round(); await phone.round(); await pc.round()
+  for (const d of [pc, phone]) { expect(has(d, 'PIPE')).toBe(true); expect(has(d, 'PIPE2')).toBe(true) }
+})
+it('sends all homes before it deletes one from the device', async () => {
+  const a = pc.app.home.value.id
+  on(pc); await pc.app.createHome('demo'); await pc.s.shareHome(); const b = pc.app.home.value.id
+  online = false; pipe(pc, 'PIPE'); await pc.round(); await pc.app.switchHome(a)
+  await pc.s.logout(true); expect(await pc.store.list()).toHaveLength(2)
+  online = true; await pc.app.switchHome(a); await pc.round(); await pc.s.logout(true)
+  expect(await pc.store.list()).toHaveLength(0); expect(await onServer(b)).toContain('PIPE')
+})
+it('does not send a drag that is not finished, and waits with new things until it ends', async () => {
+  on(pc); const x = chair(pc).x; pc.app.edit(h => { h.things[0].name = 'q' })
+  during(() => pc.app.preview(() => { chair(pc).x += 500 })); await pc.round(); pc.app.cancelPreview(); expect(chair(pc).x).toBe(x)
+  await pc.round(); await phone.round(); expect([chair(pc).x, chair(phone).x]).toEqual([x, x])
+  on(pc); pc.app.edit(h => { h.things[0].name = 'r' })
+  during(() => pc.app.preview(() => { chair(pc).x = x + 50 })); await pc.round(); pc.app.preview(() => { chair(pc).x = x + 200 }); pc.app.commit()
+  await pc.round(); await phone.round(); expect([chair(pc).x, chair(phone).x]).toEqual([x + 200, x + 200]); expect(pc.app.home.value.clashes).toEqual([])
+})
+it('keeps the home as it is while a person types or presses', async () => {
+  pipe(phone, 'PIPE'); await phone.round(); on(pc)
+  during(() => { doc.activeElement = { closest: () => ({}) }; for (const f of inputs) f() })
+  await pc.round(); expect(has(pc, 'PIPE')).toBe(false); doc.activeElement = null; await pc.round(); expect(has(pc, 'PIPE')).toBe(true)
+  pipe(phone, 'PIPE2'); await phone.round(); on(pc)
+  during(() => press('pointerdown')); await pc.round(); expect(has(pc, 'PIPE2')).toBe(false); press('pointerup'); await pc.round(); expect(has(pc, 'PIPE2')).toBe(true)
+})
+it('sends the photos of a home that closed during the round, and the home when the server is full', async () => {
+  const a = pc.app.home.value.id; on(pc); await pc.app.createHome('empty', 'other'); const b = pc.app.home.value.id; await pc.app.switchHome(a); await pc.round()
+  await pc.app.storeFile(a, 'foto', new Blob(['data'], { type: 'image/png' })); photo(pc)
+  during(() => pc.app.switchHome(b), '/files'); await pc.round(); await pc.app.switchHome(a); await pc.round(); await pc.round(); expect(await files.sizes(a)).toEqual({ foto: 4 })
+})
+it('goes on with the home when the server has no space for files', async () => {
+  const id = pc.app.home.value.id, sizes = files.sizes.bind(files)
+  pipe(phone, 'PHONE'); await phone.round(); on(pc); await pc.app.storeFile(id, 'foto', new Blob(['data'])); photo(pc); pipe(pc, 'PC')
+  files.sizes = async () => ({ big: 250e6 }); await pc.round(); expect(pc.s.shared.state).toBe('full'); expect(has(pc, 'PHONE')).toBe(true); expect(await onServer(id)).toContain('"PC"')
+  await pc.s.logout(true); expect(await pc.store.list()).toHaveLength(1); files.sizes = sizes
+})
+it('does not show the age of one home for another', async () => {
+  const a = pc.app.home.value.id; on(pc); await pc.app.createHome('demo'); await pc.s.shareHome(); const b = pc.app.home.value.id
+  await pc.app.switchHome(a); await pc.round(); const old = Date.now() - 5 * 864e5; pc.kept.set(`planta.checked.${b}`, String(old))
+  pc.app.edit(x => { x.name = 'zz' }); const save = pc.bases.save.bind(pc.bases)
+  pc.bases.save = async x => { await save(x); if (x.exact) { pc.bases.save = save; await pc.app.openHome(b); online = false } }
+  await pc.round(); expect(pc.app.home.value.id).toBe(b); expect(pc.s.shared.checked).toBe(old)
+})
+it('goes on when two people put two boxes into each other', async () => {
+  on(pc); pc.app.edit(x => { const f = x.floors.flatMap(q => q.furniture)[0]; for (const id of ['P1', 'P2']) x.places.push({ id, kind: 'box', name: id, parent: { t: 'furniture', id: f.id }, col: 0, height: null, order: 0, photos: [] }) }); await pc.round(); await phone.round()
+  const into = (d: Device, a: string, b: string) => { on(d); d.app.edit(x => { x.places.find(p => p.id === a)!.parent = { t: 'place', id: b } }) }
+  into(pc, 'P1', 'P2'); await pc.round(); into(phone, 'P2', 'P1'); await phone.round(); expect(phone.s.shared.state).toBe('ok'); expect(phone.app.home.value.clashes).toHaveLength(1)
+  // Bia's version cannot come in as long as P1 is in P2. It stays in the list.
+  const { settle } = await import('../src/core/join.ts'), [c] = phone.app.home.value.clashes
+  expect(phone.app.edit(x => settle(x, c.id, 'other')).done).toBe(false); expect(phone.app.home.value.clashes).toHaveLength(1)
+  phone.app.edit(x => { const f = x.floors.flatMap(q => q.furniture)[0]; x.places.find(p => p.id === 'P1')!.parent = { t: 'furniture', id: f.id } }); expect(phone.app.edit(x => settle(x, c.id, 'other')).done).toBe(true)
+  await phone.round(); await pc.round(); expect(pc.app.home.value.places.find(p => p.id === 'P2')!.parent.id).toBe('P1')
+})
+it('makes no clash with yourself after a lost answer', async () => {
+  on(phone); phone.app.edit(x => { x.things[0].name = 'one' }); down = (_p, m) => m === 'PUT'; await phone.round()
+  phone.app.edit(x => { x.things[0].name = 'two' }); await phone.round(); await pc.round()
+  for (const d of [pc, phone]) { expect(thing(d).name).toBe('two'); expect(d.app.home.value.clashes).toEqual([]) }
 })

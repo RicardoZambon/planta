@@ -1,10 +1,10 @@
 import { computed, reactive } from 'vue'
 import type { Home } from '../core/types'
-import { VERSION } from '../core/types'
 import { contentOf, relation } from '../core/compare'
+import { uid, VERSION } from '../core/types'
 import { migrate, readHome, usedPhotos } from '../core/file'
 import { join } from '../core/join'
-import { copyToJoin, deleteHome, filesHere, home, hooks, isDragging, isHere, openHome, readFileHere, refreshHomes, saveHomeFile, say, storeFile, storeHome, switchHome, takeJoined, tr, ui } from './app'
+import { copyToJoin, deleteHome, filesHere, home, hooks, isBusy, isHere, openHome, readFileHere, refreshHomes, saveHomeFile, saveNow, say, storedHome, storeFile, storeHome, switchHome, takeJoined, tr, ui, watchPointers } from './app'
 
 /**
  * The shared home of a household. All of this sleeps when the page does not come from a Planta server.
@@ -13,10 +13,19 @@ import { copyToJoin, deleteHome, filesHere, home, hooks, isDragging, isHere, ope
  * of both sides. The copy on the device is always stored before the base. In the other order, a page that closes
  * between the two would later take the changes of the others for things that this person removed.
  */
-export interface Base { id: string; rev: number; home: Home | null }
+export interface Base {
+  id: string
+  /** The version of the server that has everything of `home`. '' when there is none. */
+  tag: string
+  home: Home | null
+  /** True when `home` is exactly that version. */
+  exact: boolean
+  /** A copy that was sent. Without an answer nobody knows yet whether it arrived. */
+  sent?: { tag: string; home: Home }
+}
 export interface Bases { load(id: string): Promise<Base | null>; save(b: Base): Promise<void>; remove(id: string): Promise<void>; ids(): Promise<string[]> }
 
-export interface RemoteHome { id: string; name: string; rev: number; saved: string; by: string }
+export interface RemoteHome { id: string; name: string; rev: number; tag: string; saved: string; by: string }
 /** 'login': nobody is signed in. 'old': the server needs a newer page. 'gone': somebody removed the home from the server. */
 export type SharedState = 'ok' | 'offline' | 'login' | 'old' | 'gone' | 'full' | 'error'
 
@@ -102,7 +111,11 @@ const readRemote = (h: unknown, version: number) => readHome(migrate(h as Record
 // --- One round ---
 
 let timer = 0, running: Promise<void> | null = null, lastTyped = 0
-const absent = new Set<string>()
+/** The home of the last round that ended with everything on both sides, also the files. */
+let complete = ''
+/** Files that the server did not have, with the time of the question. */
+const absent = new Map<string, number>()
+const LATER = 6e5
 export function syncSoon(ms = 0) {
   if (!shared.server) return
   clearTimeout(timer)
@@ -129,42 +142,56 @@ const typing = () => Date.now() - lastTyped < 8000 && !!globalThis.document?.act
 /** Returns false when it must run again soon. */
 async function round(): Promise<boolean> {
   const id = home.value.id
+  complete = ''
   if (!ui.ready || !shared.linked.includes(id)) return true
   if (!shared.user) { shared.state = 'login'; return true }
-  if (isDragging() || typing()) return false
+  if (isBusy()) return false
   for (let turn = 0; turn < 5; turn++) {
     // The base is read first. Everything in it is then also in the copy that is read after it.
     const base = await bases.load(id)
-    let got: RemoteHome & { same?: boolean; version: number; home: unknown }
-    try { got = await call('GET', `homes/${id}?have=${base?.rev ?? 0}`) } catch (e) {
+    if (!base) return true
+    const q = new URLSearchParams({ ...(base.tag && { base: base.tag }), ...(base.tag && base.exact && { have: base.tag }), ...(base.sent && { sent: base.sent.tag }) })
+    let got: RemoteHome & { same?: boolean; known: boolean; arrived?: boolean; version: number; home: unknown }
+    try { got = await call('GET', `homes/${id}?${q.toString()}`) } catch (e) {
       if (e instanceof Failed && e.status === 404 && e.message === 'home') { shared.state = 'gone'; return true }
       throw e
     }
     if (!got.same && got.version > VERSION) { shared.state = 'old'; return true }
     const me = shared.user, mine = await copyToJoin(me)
+    if (mine === 'busy') return false
     if (!mine || mine.home.id !== id) return true
-    const theirs = got.same ? base!.home! : readRemote(got.home, got.version)
-    const joined = join(base?.home ?? guess(mine.home, theirs), mine.home, theirs, { me, they: got.by }).home
-    let rev = got.rev
+    const theirs = got.same ? base.home! : readRemote(got.home, got.version)
+    // A server that does not know the version of the base was set back, or somebody put the home there again.
+    // What is missing there was then not removed by a person, so the base does not count.
+    const common = got.arrived ? base.sent!.home : got.known ? base.home : null
+    const joined = join(common ?? guess(mine.home, theirs), mine.home, theirs, { me, they: got.by }).home
+    // The files go first. Nobody then gets a home whose photos are not there.
+    const files = await sendFiles(id, joined)
+    let { tag } = got
     if (contentOf(joined) !== contentOf(theirs)) {
-      // The files go first. Nobody then gets a home whose photos are not there.
-      await sendFiles(id, joined)
-      try { rev = (await call<RemoteHome>('PUT', `homes/${id}`, { rev, version: VERSION, home: joined })).rev } catch (e) {
+      const next = uid()
+      if (mine.stored) await bases.save({ ...base, sent: { tag: next, home: mine.home } })
+      try { await call<RemoteHome>('PUT', `homes/${id}`, { was: tag, tag: next, version: VERSION, home: joined }) } catch (e) {
         // Somebody was faster. The next turn joins their changes too.
         if (e instanceof Failed && e.status === 409) continue
         throw e
       }
+      tag = next
     }
-    // A drag that started meanwhile ends first. The base stays old, and that loses nothing.
-    if (isDragging()) return false
+    // From here the server has everything of this copy, also when the person is busy and the joined home must wait.
+    if (mine.stored && tag !== base.tag) await bases.save({ id, tag, home: mine.home, exact: false })
+    if (home.value.id !== id) return true
     const stored = contentOf(joined) === contentOf(mine.home) ? mine.stored : await takeJoined(joined, mine, me)
-    if (!stored || home.value.id !== id) return false
-    if (!base || base.rev !== rev || !got.same) await bases.save({ id, rev, home: joined })
+    if (!stored) return false
+    if (tag !== base.tag || !base.exact) await bases.save({ id, tag, home: joined, exact: true })
+    if (home.value.id !== id) return true
     noteChecked(id)
-    shared.state = 'ok'
+    shared.state = files ? 'ok' : 'full'
     const after = await copyToJoin(me)
-    shared.unsent = !!after && contentOf(after.home) !== contentOf(joined)
+    if (after === 'busy' || !after || after.home.id !== id) return false
+    shared.unsent = contentOf(after.home) !== contentOf(joined)
     await getFiles(id, joined)
+    if (files && !shared.unsent && home.value.id === id) complete = id
     return !shared.unsent
   }
   return false
@@ -176,13 +203,27 @@ function guess(mine: Home, theirs: Home): Home | null {
 }
 function noteChecked(id: string) { shared.checked = shared.now = Date.now(); write(`planta.checked.${id}`, String(shared.checked)) }
 
-async function sendFiles(id: string, h: Home) {
-  const there = await call<Record<string, number>>('GET', `homes/${id}/files`), here = new Set(await filesHere())
-  for (const f of usedPhotos(h)) {
-    if (f in there || !here.has(f)) continue
-    const b = await readFileHere(f)
-    if (b?.size) await send('PUT', `homes/${id}/files/${f}`, b, 180000)
+/** The files that the server has for sure, and when it said that it is full. */
+const there = new Map<string, Set<string>>()
+let fullAt = 0
+/** Returns false when the server has no space for a file. The home itself goes on. */
+async function sendFiles(id: string, h: Home): Promise<boolean> {
+  const used = [...usedPhotos(h)]
+  if (used.every(f => there.get(id)?.has(f))) return true
+  const known = new Set(Object.keys(await call<Record<string, number>>('GET', `homes/${id}/files`))), here = new Set(await filesHere(id))
+  there.set(id, known)
+  for (const f of used) {
+    if (known.has(f) || !here.has(f)) continue
+    if (Date.now() - fullAt < LATER) return false
+    const b = await readFileHere(id, f)
+    if (!b?.size) continue
+    try { await send('PUT', `homes/${id}/files/${f}`, b, 180000) } catch (e) {
+      if (e instanceof Failed && e.status === 413) { fullAt = Date.now(); return false }
+      throw e
+    }
+    known.add(f)
   }
+  return true
 }
 async function fetchFile(id: string, h: Home, f: string): Promise<Blob | null> {
   try {
@@ -191,12 +232,12 @@ async function fetchFile(id: string, h: Home, f: string): Promise<Blob | null> {
   } catch (e) { if (e instanceof Failed && e.status === 404) return null; throw e }
 }
 async function getFiles(id: string, h: Home) {
-  const here = new Set(await filesHere())
+  const here = new Set(await filesHere(id))
   for (const f of usedPhotos(h)) {
-    if (here.has(f) || absent.has(f)) continue
+    if (here.has(f) || Date.now() - (absent.get(f) ?? 0) < LATER) continue
     const b = await fetchFile(id, h, f)
     if (home.value.id !== id) return
-    if (b) await storeFile(id, f, b); else absent.add(f)
+    if (b) await storeFile(id, f, b); else absent.set(f, Date.now())
   }
 }
 
@@ -234,13 +275,29 @@ export const login = (name: string, password: string) => act(async () => { signe
 export const enroll = (name: string, password: string, code: string) => act(async () => { signedIn((await call<{ user: string }>('POST', 'people', { name, password, code })).user); await refreshShared(); return true })
 export const addPerson = (name: string, password: string) => act(async () => { await call('POST', 'people', { name, password }); await refreshShared(); return true })
 export const removePerson = (name: string) => act(async () => { await call('DELETE', `people/${encodeURIComponent(name)}`); await refreshShared(); return true })
+/** True when the server has everything of the open home. */
+async function sentAll(id: string): Promise<boolean> {
+  for (let i = 0; i < 4; i++) {
+    // A round that already runs can belong to the home before.
+    await running; await syncNow()
+    if (complete === id) return true
+    if (shared.state !== 'ok') return false
+  }
+  return false
+}
+/** With `forget`, the shared homes leave this device. Nothing goes away before the server has all of all homes. */
 export async function logout(forget: boolean): Promise<void> {
   if (forget) {
-    // What the server does not have yet would be lost for good.
-    await syncNow()
-    if (isShared.value && (shared.state !== 'ok' || shared.unsent)) { say(tr('As últimas mudanças ainda não estão no servidor. Nada foi apagado. Conecte e tente de novo.', 'The last changes are not on the server yet. Nothing was deleted. Connect and try again.')); return }
-    for (const id of [...shared.linked]) {
-      if (id !== home.value.id) { await openHome(id); await syncNow(); if (shared.state !== 'ok' || shared.unsent) { say(tr('Uma casa ainda tem mudanças que não estão no servidor. Ela não foi apagada.', 'One home still has changes that are not on the server. It was not deleted.')); return } }
+    const stay = (name: string) => say(tr(`"${name}" tem mudanças ou fotos que ainda não estão no servidor. Nada foi apagado. Conecte e tente de novo.`, `"${name}" has changes or photos that are not on the server yet. Nothing was deleted. Connect and try again.`))
+    const all = [...shared.linked]
+    for (const id of all) {
+      if (id !== home.value.id) { await saveNow(); if (ui.save !== 'saved' || !(await openHome(id))) { stay(home.value.name); return } }
+      if (!(await sentAll(id))) { stay(home.value.name); return }
+    }
+    for (const id of all.sort((a, b) => Number(a === home.value.id) - Number(b === home.value.id))) {
+      // Another tab can have saved something meanwhile.
+      const b = await bases.load(id), now = await storedHome(id)
+      if (now && (!b?.home || !b.exact || contentOf(b.home) !== contentOf(now))) { stay(now.name); return }
       await deleteHome(id)
     }
   }
@@ -251,16 +308,16 @@ export async function logout(forget: boolean): Promise<void> {
 /** Puts the open home on the server. */
 export const shareHome = () => act(async () => {
   const me = shared.user!, copy = await copyToJoin(me)
-  if (!copy) return null
-  const { id } = copy.home
+  if (!copy || copy === 'busy') return null
+  const { id } = copy.home, first = uid()
+  let tag = ''
+  there.delete(id)
   await sendFiles(id, copy.home)
-  let rev = 0
-  try { rev = (await call<RemoteHome>('PUT', `homes/${id}`, { rev: 0, version: VERSION, home: copy.home })).rev } catch (e) {
+  try { await call<RemoteHome>('PUT', `homes/${id}`, { was: '', tag: first, version: VERSION, home: copy.home }); tag = first } catch (e) {
     // It is there already, for example from another device. The next round joins both.
     if (!(e instanceof Failed && e.status === 409)) throw e
   }
-  if (rev) await bases.save({ id, rev, home: copy.home })
-  else await bases.save({ id, rev: 0, home: null })
+  await bases.save(tag && copy.stored ? { id, tag, home: copy.home, exact: true } : { id, tag: '', home: null, exact: false })
   await linkedAgain(); await syncNow(); await refreshShared()
   return true
 })
@@ -276,7 +333,7 @@ export const openShared = (id: string) => act(async () => {
   if (r.version > VERSION) throw new Failed(426, 'version')
   const h = readRemote(r.home, r.version)
   await storeHome(h)
-  await bases.save({ id, rev: r.rev, home: h })
+  await bases.save({ id, tag: r.tag, home: h, exact: true })
   await linkedAgain()
   noteChecked(id)
   await switchHome(id); await refreshHomes(); ui.ready = true; ui.dialog = null
@@ -284,7 +341,11 @@ export const openShared = (id: string) => act(async () => {
   return true
 })
 /** This device stops following the server. Its copy stays. */
-export async function unlink(id: string) { await bases.remove(id); await linkedAgain(); write(`planta.checked.${id}`, null); shared.state = 'ok'; shared.unsent = false }
+export async function unlink(id: string) {
+  // A round that runs would write the base again.
+  await running
+  await bases.remove(id); await linkedAgain(); write(`planta.checked.${id}`, null); shared.state = 'ok'; shared.unsent = false
+}
 export const removeShared = (id: string) => act(async () => { await call('DELETE', `homes/${id}`); await unlink(id); await refreshShared(); return true })
 
 export interface OldVersion { rev: number; saved: string; by: string }
@@ -313,6 +374,8 @@ export async function startShared(options: { root?: string; bases?: Bases } = {}
   await linkedAgain()
   hooks.changed = () => { if (shared.linked.includes(home.value.id)) { shared.unsent = true; syncSoon(3000) } }
   hooks.removing = unlink
+  hooks.typing = typing
+  watchPointers()
   hooks.opened = () => { shared.checked = Number(read(`planta.checked.${home.value.id}`) ?? 0); shared.unsent = false; if (shared.state !== 'login') shared.state = 'ok'; void findUnsent(); syncSoon() }
   hooks.opened()
   document.addEventListener('visibilitychange', () => { if (!document.hidden) syncSoon() })

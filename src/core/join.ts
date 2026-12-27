@@ -89,6 +89,18 @@ export function join(base: Home | null, mine: Home, theirs: Home, who: { me: str
   }
   if (nameKept !== pick(base?.name, theirs.name, mine.name)) add({ group: 'home', floor: null, item: home.id, name: mine.name, by: who.me, fields: ['name'], other: { name: mine.name }, hidden: none })
 
+  // Ana puts box 1 into box 2, and Bia puts box 2 into box 1. Each is fine alone, but together nothing holds them.
+  const theirPlaces = byId(theirs.places)
+  const unring = () => { for (let ring = ringOf(home.places); ring; ring = ringOf(home.places)) {
+    for (const p of ring) {
+      const t = theirPlaces.get(p.id)
+      if (!t || same(t.parent, p.parent)) continue
+      add({ group: 'places', floor: null, item: p.id, name: p.name, by: who.me, fields: ['parent'], other: JSON.parse(JSON.stringify(p)) as Item, hidden: none })
+      home.places = home.places.map(x => (x.id === p.id ? { ...x, parent: t.parent } : x))
+    }
+  } }
+  unring()
+
   // One side put something into a thing that the other side removed. The thing comes back.
   for (let again = true; again;) {
     again = false
@@ -101,11 +113,13 @@ export function join(base: Home | null, mine: Home, theirs: Home, who: { me: str
       break
     }
   }
-  // The connection can break after the other side got this same clash. It is not written down twice.
-  const fresh = found.filter(c => ![...theirs.clashes, ...mine.clashes].some(o => o.group === c.group && o.item === c.item && o.floor === c.floor && same(o.other, c.other)))
+  unring()
   // An older clash goes away when one side settled it.
   const old = byId(base?.clashes ?? []), mc = byId(mine.clashes), tc = byId(theirs.clashes)
-  home.clashes = [...new Map([...theirs.clashes, ...mine.clashes].map(c => [c.id, c])).values()].filter(c => (mc.has(c.id) && tc.has(c.id)) || !old.has(c.id)).concat(fresh)
+  const open = [...new Map([...theirs.clashes, ...mine.clashes].map(c => [c.id, c])).values()].filter(c => (mc.has(c.id) && tc.has(c.id)) || !old.has(c.id))
+  // The connection can break after the other side got this same clash. It is not written down twice.
+  const fresh = found.filter(c => !open.some(o => o.group === c.group && o.item === c.item && o.floor === c.floor && same(o.other, c.other)))
+  home.clashes = open.concat(fresh)
   const plain = JSON.parse(JSON.stringify(home)) as Home
   clearLostLinks(plain)
   const used = usedPhotos(plain)
@@ -113,34 +127,61 @@ export function join(base: Home | null, mine: Home, theirs: Home, who: { me: str
   return { home: plain, clashes: fresh }
 }
 
-/** Ends a clash. 'other' puts the version that was set aside into the home. */
-export function settle(home: Home, id: string, choice: 'keep' | 'other'): void {
-  const c = home.clashes.find(x => x.id === id)
-  if (!c) return
-  home.clashes = home.clashes.filter(x => x !== c)
-  if (choice === 'keep') return
-  if (c.group === 'home') { home.name = (c.other as { name: string }).name; return }
+/** Places that hold each other in a circle, or null. */
+function ringOf(places: Home['places']): Home['places'] | null {
+  const by = byId(places)
+  for (const p of places) {
+    const way = [p]
+    for (let at = p; at.parent.t === 'place';) {
+      const up = by.get(at.parent.id)
+      if (!up) break
+      const i = way.indexOf(up)
+      if (i >= 0) return way.slice(i)
+      way.push(up); at = up
+    }
+  }
+  return null
+}
+
+/**
+ * Ends a clash. 'other' puts the version that was set aside into the home.
+ * `done` is false when that version has no place in the home any more. The clash then stays.
+ * `kept` counts pipes and points that are only in the version that goes. They stay, because losing one is worse.
+ */
+export function settle(home: Home, id: string, choice: 'keep' | 'other'): { done: boolean; kept: number } {
+  const c = home.clashes.find(x => x.id === id), no = { done: false, kept: 0 }
+  if (!c) return no
+  let kept = 0
+  const end = () => { home.clashes = home.clashes.filter(x => x !== c); clearLostLinks(home); return { done: true, kept } }
+  if (choice === 'keep') return end()
+  if (c.group === 'home') { home.name = (c.other as { name: string }).name; return end() }
   const floor = home.floors.find(f => f.id === c.floor)
   const other = c.other ? (JSON.parse(JSON.stringify(c.other)) as Item) : null
   if (c.group === 'floors') {
-    if (!other) { if (home.floors.length > 1) home.floors = home.floors.filter(f => f.id !== c.item) }
-    else if (floor) for (const k of c.fields) (floor as unknown as Record<string, unknown>)[k] = (other as unknown as Record<string, unknown>)[k]
-    else home.floors.push(other as unknown as Floor)
-    clearLostLinks(home)
-    return
+    if (!other) { if (home.floors.length < 2) return no; home.floors = home.floors.filter(f => f.id !== c.item) }
+    else if (floor) {
+      const walls = floor.walls, routes = floor.routes, points = floor.points
+      for (const k of c.fields) (floor as unknown as Record<string, unknown>)[k] = (other as unknown as Record<string, unknown>)[k]
+      if (c.fields.includes('walls')) {
+        const more = <T extends Route | Point>(now: T[], was: T[]) => { for (const e of was) if (!now.some(x => x.id === e.id)) { freeOfLostWalls(e, floor, walls); now.push(e); kept++ } }
+        more(floor.routes, routes); more(floor.points, points)
+      }
+    } else home.floors.push(other as unknown as Floor)
+    return end()
   }
   const holder = (c.floor === null ? home : floor) as unknown as Record<string, Item[]> | undefined
-  if (!holder) return
+  if (!holder) return no
   if (!other) holder[c.group] = holder[c.group].filter(x => x.id !== c.item)
   else {
+    if (floor && c.group === 'openings' && !floor.walls.some(w => w.id === (other as unknown as { wall: string }).wall)) return no
     // The wall of this version can be gone by now. Then its place on the plan counts.
     if (floor && (c.group === 'routes' || c.group === 'points')) freeOfLostWalls(other as unknown as Route | Point, floor, c.hidden.walls)
-    if (floor && c.group === 'openings' && !floor.walls.some(w => w.id === (other as unknown as { wall: string }).wall)) return
-    const now = holder[c.group].find(x => x.id === c.item) as unknown as Record<string, unknown> | undefined
-    if (now) for (const k of c.fields) now[k] = (other as unknown as Record<string, unknown>)[k]
-    else holder[c.group].push(other)
+    const before = holder[c.group], now = before.find(x => x.id === c.item)
+    const next = now ? ({ ...now, ...Object.fromEntries(c.fields.map(k => [k, (other as unknown as Record<string, unknown>)[k]])) } as Item) : other
+    holder[c.group] = now ? before.map(x => (x === now ? next : x)) : [...before, next]
+    if (c.group === 'places' && ringOf(home.places)) { holder[c.group] = before; return no }
   }
-  clearLostLinks(home)
+  return end()
 }
 
 function freeOfLostWalls(e: Route | Point, floor: Floor, walls: Wall[]) {

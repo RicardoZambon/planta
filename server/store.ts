@@ -17,8 +17,15 @@ export interface Store {
   removeSessions(user: string): Promise<void>
   homes(): Promise<HomeRow[]>
   home(id: string): Promise<(HomeRow & { version: number; body: unknown }) | null>
-  /** Saves over revision `rev`. Returns null when the saved revision is another one. 0 means a new home. */
-  saveHome(id: string, rev: number, data: { name: string; version: number; body: unknown; by: string }): Promise<HomeRow | null>
+  /**
+   * Saves over the version with the tag `was`. Returns null when another version is the newest one. '' means a new home.
+   * `tag` is the name of the new version. The device makes it up, so it can ask later whether the version arrived.
+   */
+  saveHome(id: string, was: string, tag: string, data: { name: string; version: number; body: unknown; by: string }): Promise<HomeRow | null>
+  /** True when this home had a version with this tag. A home that was removed forgets its tags. */
+  hasTag(id: string, tag: string): Promise<boolean>
+  /** The ids of all homes, also the removed ones. */
+  ids(): Promise<string[]>
   /** Hides a home. Its data stays, so that a mistake can be undone. */
   removeHome(id: string): Promise<void>
   versions(id: string): Promise<{ rev: number; saved: string; by: string }[]>
@@ -26,7 +33,8 @@ export interface Store {
   purge(before: Date): Promise<string[]>
   version(id: string, rev: number): Promise<{ version: number; body: unknown } | null>
 }
-export interface HomeRow { id: string; name: string; rev: number; saved: string; by: string }
+/** `rev` only counts. A database from a backup can use a number twice, so `tag` tells which version it is. */
+export interface HomeRow { id: string; name: string; rev: number; tag: string; saved: string; by: string }
 
 /** How many versions stay. Older ones stay once a day for DAYS. */
 export const KEEP = 50, DAYS = 60
@@ -39,6 +47,7 @@ export class MemoryStore implements Store {
   private tokens = new Map<string, { user: string; until: Date }>()
   private rows = new Map<string, Saved[]>()
   private hidden = new Map<string, Date>()
+  private tags = new Map<string, Set<string>>()
   async prepare() {}
   async ping() {}
   async users() { return [...this.people.keys()].sort() }
@@ -56,17 +65,19 @@ export class MemoryStore implements Store {
   private last(id: string) { return this.hidden.has(id) ? undefined : this.rows.get(id)?.at(-1) }
   async homes() { return [...this.rows.keys()].flatMap(id => { const r = this.last(id); return r ? [head(r)] : [] }) }
   async home(id: string) { const r = this.last(id); return r ? { ...head(r), version: r.version, body: JSON.parse(r.body) as unknown } : null }
-  async saveHome(id: string, rev: number, d: { name: string; version: number; body: unknown; by: string }) {
-    if ((this.last(id)?.rev ?? 0) !== rev) return null
-    // A home that comes back goes on counting, so that no revision is used twice.
-    const r: Saved = { id, rev: (this.rows.get(id)?.at(-1)?.rev ?? 0) + 1, name: d.name, version: d.version, by: d.by, saved: new Date().toISOString(), body: JSON.stringify(d.body) }
+  async hasTag(id: string, tag: string) { return this.tags.get(id)?.has(tag) ?? false }
+  async ids() { return [...this.rows.keys()] }
+  async saveHome(id: string, was: string, tag: string, d: { name: string; version: number; body: unknown; by: string }) {
+    if ((this.last(id)?.tag ?? '') !== was) return null
+    const r: Saved = { id, rev: (this.rows.get(id)?.at(-1)?.rev ?? 0) + 1, tag, name: d.name, version: d.version, by: d.by, saved: new Date().toISOString(), body: JSON.stringify(d.body) }
     this.hidden.delete(id)
+    this.tags.set(id, (this.tags.get(id) ?? new Set()).add(tag))
     this.rows.set(id, [...(this.rows.get(id) ?? []), r].slice(-KEEP))
     return head(r)
   }
-  async removeHome(id: string) { this.hidden.set(id, new Date()) }
+  async removeHome(id: string) { this.hidden.set(id, new Date()); this.tags.delete(id) }
   async purge(before: Date) { const old = [...this.hidden].filter(([, at]) => at < before).map(([id]) => id); for (const id of old) { this.hidden.delete(id); this.rows.delete(id) } return old }
   async versions(id: string) { return this.last(id) ? this.rows.get(id)!.map(({ rev, saved, by }) => ({ rev, saved, by })).reverse() : [] }
   async version(id: string, rev: number) { const r = this.last(id) && this.rows.get(id)!.find(x => x.rev === rev); return r ? { version: r.version, body: JSON.parse(r.body) as unknown } : null }
 }
-const head = ({ id, name, rev, saved, by }: Saved): HomeRow => ({ id, name, rev, saved, by })
+const head = ({ id, name, rev, tag, saved, by }: Saved): HomeRow => ({ id, name, rev, tag, saved, by })

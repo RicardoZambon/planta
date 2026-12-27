@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Clash, Floor, Parent } from '../core/types'
 import { settle } from '../core/join'
-import { cm, edit, home, places, select, tr, ui } from './app'
+import { cm, edit, home, places, say, select, tr, ui } from './app'
 import { isDay } from '../core/care'
 import { dayText, momentText } from './dates'
 import { pathOf, pathText } from '../core/places'
@@ -34,7 +34,12 @@ function lines(c: Clash, side: Any | null): string[] {
 }
 const canShow = (c: Clash) => ['walls', 'openings', 'rooms', 'furniture', 'routes', 'points'].includes(c.group) && kept(c)
 function look(c: Clash) { ui.floorId = c.floor!; ui.view = 'plan'; ui.tool = 'select'; select({ walls: 'wall', openings: 'opening', rooms: 'room', furniture: 'furniture', routes: 'route', points: 'point' }[c.group as 'walls'] as 'wall', c.item); ui.dialog = null }
-const choose = (c: Clash, w: 'keep' | 'other') => { edit(h => settle(h, c.id, w)); if (!home.value.clashes.length) ui.dialog = null }
+function choose(c: Clash, w: 'keep' | 'other') {
+  const r = edit(h => settle(h, c.id, w))
+  if (!r.done) say(tr('Esta versão não tem mais lugar na casa, porque o andar, a parede ou o móvel mudou depois. Ela continua aqui.', 'This version has no place in the home any more, because the floor, the wall or the furniture changed later. It stays here.'))
+  else if (r.kept) say(tr(`${r.kept} canos ou pontos só existiam na outra versão. Eles ficaram, por segurança. Apague os que não existem.`, `${r.kept} pipes or points were only in the other version. They stay, to be careful. Remove those that do not exist.`))
+  if (!home.value.clashes.length) ui.dialog = null
+}
 </script>
 <template>
   <p>{{ tr('Duas pessoas mudaram a mesma coisa. Nada foi perdido: escolha com qual versão ficar.', 'Two people changed the same thing. Nothing is lost: choose which version to keep.') }}</p>

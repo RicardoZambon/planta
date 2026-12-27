@@ -35,10 +35,12 @@ Data belongs to one address. Choose the address before you begin. After a change
 Two parts belong together: the database `planta` and the folder `data` of the app. The export in the home menu is a third way, and it holds everything in one file.
 
 ```
-docker exec postgresql pg_dump -U postgres -Fc planta > planta.dump
+docker exec postgresql pg_dump -U postgres planta > planta.sql
 ```
 
-The server keeps the last 50 versions of each home. The dialog *Shared home* downloads them.
+After a restore, the devices bring back what is newer on them.
+
+The server also keeps the last 50 versions of each home. The dialog *Shared home* downloads them.
 
 ## A new version
 

@@ -29,11 +29,16 @@ Each device keeps its own copy and the last copy that it and the server both had
 
 The device does the joining. The server only refuses a copy that was made from an old version. The device then joins again.
 
+Nothing changes on the screen from outside while a person drags or types.
+
+Each version has a random tag, and the server remembers the tags. When it does not know the tag of a device, it was set back to a backup, or the home was removed and shared again. The device then does not take missing things for removed things. The marks of the devices tell which copy is newer. When both are, everything of both stays, and the app asks about the differences.
+
 A device writes its own copy first, and the common copy after it. If the page closes between the two, nothing counts as removed by mistake.
 
 ## The drill check
 
 - Pipes of both versions count until somebody chooses.
+- Choosing another version of a whole floor keeps the pipes that only this floor had. The app says how many. A pipe too many is better than one that is missing.
 - The panel says when the copy was last compared with the server. After two minutes without an answer it warns that somebody else can have recorded a pipe since then.
 
 ## Accounts
@@ -46,9 +51,10 @@ A device writes its own copy first, and the common copy after it. If the page cl
 
 ## What the server keeps
 
-- The last 50 versions of each home.
+- The last 50 versions of each home, and one version of each day for 60 days.
 - A home that somebody removed, for 60 days.
 - A photo or PDF for as long as a kept version uses it, and at least 60 days.
+- At most 250 MB of files for each home, and 5 GB together. When it is full, the home itself still goes on.
 
 ## Tests
 

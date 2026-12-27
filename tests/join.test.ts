@@ -143,3 +143,20 @@ describe('pipes in a home that two people change', () => {
     }
   })
 })
+
+describe('a choice', () => {
+  const floorClash = () => { const r = three(h => { h.floors[0].height += 10 }, h => { h.floors[0].height += 20 }); expect(r.clashes).toHaveLength(1); return r.home }
+  it('of another floor keeps a pipe that somebody recorded later', () => {
+    const h = floorClash(); h.floors[0].routes.push({ ...copy(h.floors[0].routes[0]), id: 'later' })
+    expect(settle(h, h.clashes[0].id, 'other')).toEqual({ done: true, kept: 1 }); expect(h.floors[0].routes.some(x => x.id === 'later')).toBe(true); expect(h.clashes).toEqual([]); readHome(copy(h))
+  })
+  it('stays open when its floor is gone', () => {
+    const r = three(h => { h.floors[0].routes[0].diameter = 7 }, h => { h.floors[0].routes[0].diameter = 9 }), h = r.home
+    h.floors = h.floors.slice(1); expect(settle(h, h.clashes[0].id, 'other').done).toBe(false); expect(h.clashes).toHaveLength(1); expect(settle(h, h.clashes[0].id, 'keep').done).toBe(true)
+  })
+  it('of one person does not hide that the other wrote the same value again', () => {
+    const base = three(h => { h.floors[0].routes[0].diameter = 7 }, h => { h.floors[0].routes[0].diameter = 8 }).home, m = copy(base), t = copy(base)
+    settle(t, t.clashes[0].id, 'keep'); t.floors[0].routes[0].diameter = 9; m.floors[0].routes[0].diameter = 7
+    const { home } = join(base, m, t, who); expect(home.floors[0].routes[0].diameter).toBe(9); expect(home.clashes).toHaveLength(1); expect((home.clashes[0].other as unknown as Route).diameter).toBe(7)
+  })
+})
