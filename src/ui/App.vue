@@ -26,7 +26,7 @@ const setPhone = () => { ui.phone = media.matches }
 setPhone()
 media.addEventListener('change', setPhone)
 if (ui.phone) ui.view = 'things'
-const panel = computed(() => (ui.view === 'plan' || ui.view === 'wall' || ui.view === 'space') && (!ui.phone || ui.sheet))
+const panel = computed(() => (ui.view === 'plan' || ui.view === 'space' || (ui.view === 'wall' && ui.tool !== 'drill' && ui.sel !== null)) && (!ui.phone || ui.sheet))
 const go = (v: View) => { ui.view = v; ui.sheet = false; if (v !== 'plan' && v !== 'wall') setTool('select'); if (v === 'wall') ui.tool = 'drill'; if (v === 'plan') ui.tool = 'select' }
 onMounted(() => window.addEventListener('keydown', e => {
   const typing = (e.target as Element).closest?.('input, textarea, select')
