@@ -7,7 +7,7 @@ import { MARGIN, checkDrill, wallElements, type WallElement } from '../core/dril
 import { joinCircuit, routeStep } from '../core/edit'
 import { footprint } from '../core/fit'
 import { snapAlong } from '../core/snap'
-import { faceSpans, frameOf, openingsOf, resolveSpot, sToView, spanAt, toWall, viewToS, wallHeight, wallOutline } from '../core/walls'
+import { faceSpans, frameOf, fromWall, openingsOf, resolveSpot, sToView, spanAt, toWall, viewToS, wallHeight, wallOutline } from '../core/walls'
 import { roomAt } from '../core/rooms'
 import { cancelPreview, cm, commit, edit, faces, finishRoute, floor, home, preview, removeSelected, select, setTool, tr, ui, wallFrom, wallTitle } from './app'
 import DrillPanel from './DrillPanel.vue'
@@ -215,8 +215,16 @@ const pick = computed(() => {
 })
 const map = ref<SVGSVGElement>(), hover = ref<{ id: string; side: Side } | null>(null)
 const mapPoint = (e: PointerEvent | MouseEvent): Vec => { const m = map.value!.getScreenCTM()!.inverse(), p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m); return { x: p.x, y: p.y } }
-function hoverWall(e: PointerEvent) { const h = wallFrom(mapPoint(e), 60); hover.value = h && { id: h.wall.id, side: h.side } }
-function pickWall(e: MouseEvent) { const h = wallFrom(mapPoint(e), 120); if (h) { start = h.s; ui.wallId = h.wall.id; ui.side = h.side; ui.drill = null; ui.sel = null } }
+/** Takes the wall near the pointer. On an outer wall it prefers the side that has a room, because a finger is wider than a wall. */
+function wallAt(p: Vec, reach: number) {
+  const h = wallFrom(p, reach)
+  if (!h) return null
+  const f = frameOf(h.wall), into = (side: Side) => roomAt(faces.value, fromWall(f, h.s, (side === 'L' ? 1 : -1) * (f.half + 3)))
+  const back: Side = h.side === 'L' ? 'R' : 'L'
+  return !into(h.side) && into(back) ? { ...h, side: back } : h
+}
+function hoverWall(e: PointerEvent) { const h = wallAt(mapPoint(e), 60); hover.value = h && { id: h.wall.id, side: h.side } }
+function pickWall(e: MouseEvent) { const h = wallAt(mapPoint(e), 120); if (h) { start = h.s; ui.wallId = h.wall.id; ui.side = h.side; ui.drill = null; ui.sel = null } }
 const edgeLine = (id: string, s: Side) => {
   const w = floor.value.walls.find(x => x.id === id)
   if (!w) return ''
@@ -237,7 +245,7 @@ const change = () => { ui.wallId = ''; ui.drill = null; ui.sel = null; ui.sheet 
       <path v-for="w in floor.walls" :key="w.id" :d="poly(wallOutline(floor, w).poly)" fill="#5c736c" stroke="#5c736c" />
       <path v-for="o in floor.walls.flatMap(w => openingsOf(floor, w).map(o => ({ o, w })))" :key="o.o.id" :d="hole(o.w, o.o.s, o.o.w)" :stroke="o.o.kind === 'window' ? '#cfe3ea' : '#fff'" :stroke-width="o.w.thickness - 4" />
       <path v-if="hover" :d="edgeLine(hover.id, hover.side)" stroke="var(--tape)" stroke-width="14" stroke-linecap="round" />
-      <text v-for="(f, i) in faces" :key="'t' + i" :x="f.label.x" :y="f.label.y" text-anchor="middle" :font-size="Math.max(16, pick.w / 42)">{{ f.room?.name }}</text>
+      <text v-for="(f, i) in faces" :key="'t' + i" :x="f.label.x" :y="f.label.y" text-anchor="middle" :font-size="Math.max(16, pick.w / (ui.phone ? 24 : 42))">{{ f.room?.name }}</text>
     </svg>
     <template v-else><p class="warn">{{ tr('Ainda não há paredes neste andar.', 'This floor has no walls yet.') }}</p><button class="main" @click="ui.view = 'plan'; ui.tool = 'room'">{{ tr('Desenhar o primeiro cômodo', 'Draw the first room') }}</button></template>
     <p v-if="hover" class="num">{{ wallTitle(hover.id, hover.side) }}</p>
