@@ -234,3 +234,47 @@ it('makes no clash with yourself after a lost answer', async () => {
   phone.app.edit(x => { x.things[0].name = 'two' }); await phone.round(); await pc.round()
   for (const d of [pc, phone]) { expect(thing(d).name).toBe('two'); expect(d.app.home.value.clashes).toEqual([]) }
 })
+
+for (const second of ['lost', 'refused', 'late'] as const) it(`keeps a pipe that came back with undo after two broken answers (${second})`, async () => {
+  const { id } = pc.app.home.value
+  pipe(phone, 'PIPE'); await phone.round(); await pc.round()
+  const before = { rows: [...inner().rows.get(id)!], tags: new Set(inner().tags.get(id)) }
+  on(phone); phone.app.edit(x => { x.floors[0].routes = x.floors[0].routes.filter(r => r.id !== 'PIPE') })
+  down = (_p, m) => m === 'PUT'; await phone.round()
+  const after = { rows: [...inner().rows.get(id)!], tags: new Set(inner().tags.get(id)) }
+  phone.app.undo(); expect(has(phone, 'PIPE')).toBe(true)
+  // 'late': the first copy arrives at the server only after the second try.
+  if (second === 'late') { inner().rows.set(id, before.rows); inner().tags.set(id, before.tags) }
+  if (second === 'refused') hook = async (_u, m) => { if (m !== 'PUT') return; hook = null; const h0 = (await ms.home(id))!; await ms.saveHome(id, h0.tag, 'faster', { name: 'n', version: h0.version, body: { ...(h0.body as object), name: 'faster' }, by: 'Ana' }) }
+  else hook = (_u, m) => { if (m === 'PUT') { hook = null; throw new TypeError('broken') } }
+  await phone.round()
+  if (second === 'late') { inner().rows.set(id, after.rows); inner().tags.set(id, after.tags) }
+  await phone.round(); await phone.round(); await pc.round()
+  expect([has(phone, 'PIPE'), has(pc, 'PIPE')]).toEqual([true, true]); expect(phone.s.shared.state).toBe('ok')
+})
+it('keeps a file that somebody opens during a round', async () => {
+  on(pc); await pc.app.saveNow(); const f = JSON.parse(JSON.stringify(pc.app.home.value)); f.floors[0].routes.push({ ...JSON.parse(JSON.stringify(f.floors[0].routes[0])), id: 'FILE' })
+  pipe(phone, 'PHONE'); await phone.round(); on(pc); pc.app.edit(x => { x.name = 'x' }); await pc.app.saveNow()
+  hook = async (_u, m) => { if (m === 'PUT') { hook = null; expect(await pc.app.acceptFile({ home: f, photos: new Map(), from: 4, exported: '' }, false)).toBe(true) } }
+  await pc.round(); expect(has(pc, 'FILE')).toBe(true); await pc.round(); await phone.round()
+  for (const d of [pc, phone]) expect([has(d, 'FILE'), has(d, 'PHONE')]).toEqual([true, true])
+})
+it('sends the home when the server cannot store a photo', async () => {
+  const { id } = pc.app.home.value; on(pc); await pc.app.storeFile(id, 'foto', new Blob(['data']))
+  pc.app.edit(x => { x.photos.push({ id: 'foto', name: '', mime: 'image/png', w: 1, h: 1, added: '' }); x.things[0].photos.push('foto') }); pipe(pc, 'PIPE')
+  files.write = async () => { throw Object.assign(new Error('no space left'), { code: 'ENOSPC' }) }
+  await pc.round(); expect(pc.s.shared.state).toBe('full'); await phone.round(); expect(has(phone, 'PIPE')).toBe(true)
+})
+it('tells a view that the home of its press is not the home now', async () => {
+  on(pc); const still = pc.app.sameCopy(); pc.app.preview(() => {}); pc.app.commit(); expect(still()).toBe(true)
+  pipe(phone, 'PIPE'); await phone.round(); await pc.round(); expect(still()).toBe(false)
+})
+it('does not take a change of the others for its own, when the page closed before it kept the base', async () => {
+  pipe(pc, 'PIPE'); await pc.round(); await phone.round()
+  on(pc); pc.app.edit(x => { x.floors[0].routes = x.floors[0].routes.filter(r => r.id !== 'PIPE') }); await pc.round()
+  const save = phone.bases.save.bind(phone.bases); phone.bases.save = async b => { if (b.exact) throw new Error('closed'); await save(b) }
+  const say = console.error; console.error = () => {}; await phone.round(); console.error = say; phone.bases.save = save
+  expect(has(phone, 'PIPE')).toBe(false)
+  on(pc); pc.app.undo(); await pc.round(); phone = await open(phone); await phone.round(); await pc.round()
+  expect([has(phone, 'PIPE'), has(pc, 'PIPE')]).toEqual([true, true])
+})

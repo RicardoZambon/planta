@@ -1,7 +1,9 @@
-import type { Clash, ClashGroup, Floor, Home, Point, Route, Spot, Wall } from './types'
+import type { Clash, ClashGroup, Floor, Home, Point, Route, Spot, Vec, Wall } from './types'
 import { inWall, uid } from './types'
-import { clearLostLinks, usedPhotos } from './file'
-import { toFree } from './walls'
+import { removeWall } from './edit'
+import { clearLostLinks, readHome, usedPhotos } from './file'
+import { cross, dist, dot } from './geometry'
+import { JOIN, frameOf, fromWall, other as otherSide, toFree, toWall } from './walls'
 
 /**
  * Joins two copies of one home that changed apart. `base` is the last copy that both sides had.
@@ -146,53 +148,119 @@ function ringOf(places: Home['places']): Home['places'] | null {
 /**
  * Ends a clash. 'other' puts the version that was set aside into the home.
  * `done` is false when that version has no place in the home any more. The clash then stays.
- * `kept` counts pipes and points that are only in the version that goes. They stay, because losing one is worse.
+ * A choice of a floor or a wall shows only a few numbers. So it never decides about a pipe or a point in silence:
+ * - `kept` counts those that only the version that goes has. They stay, because losing one is worse.
+ * - `asked` counts those that are different in the two versions. Each one becomes a clash of its own.
  */
-export function settle(home: Home, id: string, choice: 'keep' | 'other'): { done: boolean; kept: number } {
-  const c = home.clashes.find(x => x.id === id), no = { done: false, kept: 0 }
+export function settle(home: Home, id: string, choice: 'keep' | 'other', now = new Date()): Settled {
+  const c = home.clashes.find(x => x.id === id), no = { done: false, kept: 0, asked: 0 }
   if (!c) return no
-  let kept = 0
-  const end = () => { home.clashes = home.clashes.filter(x => x !== c); clearLostLinks(home); return { done: true, kept } }
-  if (choice === 'keep') return end()
-  if (c.group === 'home') { home.name = (c.other as { name: string }).name; return end() }
+  const before = JSON.stringify(home)
+  const r = choose(home, c, choice, now)
+  if (!r) return no
+  home.clashes = home.clashes.filter(x => x !== c)
+  clearLostLinks(home)
+  // A home that cannot be read again would be lost for everybody.
+  try { readHome(JSON.parse(JSON.stringify(home)), true) } catch { Object.assign(home, JSON.parse(before)); return no }
+  return { done: true, ...r }
+}
+export interface Settled { done: boolean; kept: number; asked: number }
+
+function choose(home: Home, c: Clash, choice: 'keep' | 'other', now: Date): Omit<Settled, 'done'> | null {
+  const quiet = { kept: 0, asked: 0 }
   const floor = home.floors.find(f => f.id === c.floor)
-  const other = c.other ? (JSON.parse(JSON.stringify(c.other)) as Item) : null
+  const other = c.other ? copy(c.other as Item) : null
+  if (c.group === 'floors' && other && floor && c.fields.includes('walls')) {
+    if (choice === 'keep') return bringHidden(home, floor, other as unknown as Floor, c.by, now)
+    const leaves = copy(floor)
+    for (const k of c.fields) (floor as unknown as Record<string, unknown>)[k] = (other as unknown as Record<string, unknown>)[k]
+    return bringHidden(home, floor, leaves, '', now)
+  }
+  if (choice === 'keep') return quiet
+  if (c.group === 'home') { home.name = (c.other as { name: string }).name; return quiet }
   if (c.group === 'floors') {
-    if (!other) { if (home.floors.length < 2) return no; home.floors = home.floors.filter(f => f.id !== c.item) }
-    else if (floor) {
-      const walls = floor.walls, routes = floor.routes, points = floor.points
-      for (const k of c.fields) (floor as unknown as Record<string, unknown>)[k] = (other as unknown as Record<string, unknown>)[k]
-      if (c.fields.includes('walls')) {
-        const more = <T extends Route | Point>(now: T[], was: T[]) => { for (const e of was) if (!now.some(x => x.id === e.id)) { freeOfLostWalls(e, floor, walls); now.push(e); kept++ } }
-        more(floor.routes, routes); more(floor.points, points)
-      }
-    } else home.floors.push(other as unknown as Floor)
-    return end()
+    if (!other) { if (home.floors.length < 2) return null; home.floors = home.floors.filter(f => f.id !== c.item) }
+    else if (floor) for (const k of c.fields) (floor as unknown as Record<string, unknown>)[k] = (other as unknown as Record<string, unknown>)[k]
+    else home.floors.push(other as unknown as Floor)
+    return quiet
   }
   const holder = (c.floor === null ? home : floor) as unknown as Record<string, Item[]> | undefined
-  if (!holder) return no
-  if (!other) holder[c.group] = holder[c.group].filter(x => x.id !== c.item)
-  else {
-    if (floor && c.group === 'openings' && !floor.walls.some(w => w.id === (other as unknown as { wall: string }).wall)) return no
-    // The wall of this version can be gone by now. Then its place on the plan counts.
-    if (floor && (c.group === 'routes' || c.group === 'points')) freeOfLostWalls(other as unknown as Route | Point, floor, c.hidden.walls)
-    const before = holder[c.group], now = before.find(x => x.id === c.item)
-    const next = now ? ({ ...now, ...Object.fromEntries(c.fields.map(k => [k, (other as unknown as Record<string, unknown>)[k]])) } as Item) : other
-    holder[c.group] = now ? before.map(x => (x === now ? next : x)) : [...before, next]
-    if (c.group === 'places' && ringOf(home.places)) { holder[c.group] = before; return no }
+  if (!holder) return null
+  if (!other && c.group === 'walls') {
+    // Pipes and points can be in this wall by now. They stay at their place on the plan.
+    const inIt = floor!.points.filter(p => inWall(p.at) && p.at.wall === c.item)
+    for (const p of inIt) p.at = toFree(floor!, p.at) ?? p.at
+    const kept = inIt.length + floor!.routes.filter(r => wallsOf(r).includes(c.item)).length
+    removeWall(floor!, c.item)
+    return { kept, asked: 0 }
   }
-  return end()
+  if (!other) { holder[c.group] = holder[c.group].filter(x => x.id !== c.item); return quiet }
+  if (floor && c.group === 'openings' && !floor.walls.some(w => w.id === (other as unknown as { wall: string }).wall)) return null
+  // The walls can be others by now.
+  if (floor && (c.group === 'routes' || c.group === 'points')) toWallsOf(other as unknown as Route | Point, { ...floor, walls: c.hidden.walls }, floor)
+  const list = holder[c.group], was = list.find(x => x.id === c.item)
+  const next = was ? ({ ...was, ...Object.fromEntries(c.fields.map(k => [k, (other as unknown as Record<string, unknown>)[k]])) } as Item) : other
+  holder[c.group] = was ? list.map(x => (x === was ? next : x)) : [...list, next]
+  return c.group === 'places' && ringOf(home.places) ? (holder[c.group] = list, null) : quiet
 }
 
-function freeOfLostWalls(e: Route | Point, floor: Floor, walls: Wall[]) {
-  const free = (s: Spot): Spot => {
-    if (!inWall(s) || floor.walls.some(w => w.id === s.wall)) return s
-    const w = walls.find(v => v.id === s.wall)
-    return (w && toFree({ ...floor, walls }, s)) ?? s
+const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T
+/** Brings the pipes and points of the floor version that goes into the floor that stays. */
+function bringHidden(home: Home, floor: Floor, leaves: Floor, by: string, now: Date): Omit<Settled, 'done'> {
+  let kept = 0, asked = 0
+  const near = (v: unknown) => JSON.stringify(sorted(v), (_k, x: unknown) => (typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : x))
+  const bring = <T extends Route | Point>(group: 'routes' | 'points', here: T[], there: T[]) => {
+    for (const e of copy(there)) {
+      toWallsOf(e, leaves, floor)
+      const mine = here.find(x => x.id === e.id)
+      if (!mine) { here.push(e); kept++; continue }
+      if (near(mine) === near(e)) continue
+      asked++
+      if (home.clashes.some(o => o.group === group && o.item === e.id && o.floor === floor.id && near(o.other) === near(e))) continue
+      const fields = [...new Set([...Object.keys(mine), ...Object.keys(e)])].filter(k => near(mine[k as keyof T]) !== near(e[k as keyof T]))
+      home.clashes.push(copy({ id: uid(), at: now.toISOString(), group, floor: floor.id, item: e.id, name: e.name, by, fields, other: e as unknown as Item, hidden: hiddenOf(group, e, floor) }))
+    }
   }
-  if ('points' in e) e.points = e.points.map(free)
-  else e.at = free(e.at)
+  bring('routes', floor.routes, leaves.routes); bring('points', floor.points, leaves.points)
+  // A room that holds something stays too.
+  const held = new Set([...home.places.map(p => p.parent), ...home.things.map(t => t.at), ...home.care.map(x => x.at)].flatMap(p => (p?.t === 'room' ? [p.id] : [])))
+  for (const r of leaves.rooms) if (held.has(r.id) && !home.floors.some(f => f.rooms.some(x => x.id === r.id))) floor.rooms.push(copy(r))
+  return { kept, asked }
 }
+
+/** Moves a pipe or point from the walls of one floor version to the walls of another one. */
+function toWallsOf(e: Route | Point, from: Floor, to: Floor) {
+  const rise = to.height - from.height
+  const move = (p: Spot): Spot => {
+    // What is in or on the ceiling goes with it, as when a person changes the height.
+    const z = p.z >= from.height - 0.5 ? p.z + rise : p.z
+    if (!inWall(p)) return { ...p, z }
+    const old = from.walls.find(w => w.id === p.wall), w = to.walls.find(x => x.id === p.wall)
+    if (!old) return { ...p, z }
+    const inside = (v: Wall, s: number): Spot => ({ ...p, wall: v.id, s, z, side: dot(frameOf(old).u, frameOf(v).u) < 0 ? otherSide(p.side) : p.side, depth: p.depth !== null && p.depth > v.thickness ? null : p.depth })
+    if (w && same(old.a, w.a) && same(old.b, w.b)) return inside(w, p.s)
+    const f = frameOf(old), at = fromWall(f, p.s, 0)
+    if (w) {
+      // A cut wall has its rest in another wall, and a joined wall has another one in it. No corner moved then, so the
+      // place on the plan counts.
+      const part = [w, ...pieces(old, w, to.walls)], joined = pieces(w, old, from.walls).length > 0
+      const there = part.length > 1 || joined ? part.find(v => on(v, at)) : undefined
+      if (there) return inside(there, toWall(frameOf(there), at).s)
+      // Else the person measured from a corner, and the pipe keeps its distance to the nearest one.
+      const g = frameOf(w), d = Math.min(p.s, f.length - p.s), first = p.s <= f.length / 2 === dot(f.u, g.u) >= 0
+      if (d <= g.length) return inside(w, first ? d : g.length - d)
+    }
+    return { ...toFree(from, p)!, z }
+  }
+  if ('points' in e) e.points = e.points.map(move)
+  else e.at = move(e.at)
+}
+/** The walls that go on from the end of `short` in one line, and cover an end of `long` that `short` does not reach. */
+const pieces = (long: Wall, short: Wall, walls: Wall[]) => walls.filter(v => v.id !== short.id && Math.abs(cross(frameOf(v).u, frameOf(long).u)) < 0.01
+  && [long.a, long.b].some(q => on(v, q) && !on(short, q)) && touch(v, short))
+const touch = (v: Wall, w: Wall) => [v.a, v.b].some(q => dist(q, w.a) <= JOIN || dist(q, w.b) <= JOIN)
+/** True when the place is on the centre line of the wall. */
+const on = (w: Wall, p: Vec) => { const f = frameOf(w), t = toWall(f, p); return Math.abs(t.q) <= JOIN && t.s >= -JOIN && t.s <= f.length + JOIN }
 
 // --- What belongs together ---
 
@@ -271,7 +339,9 @@ const wallsOf = (e: Route | Point) => ('points' in e ? e.points : [e.at]).filter
 function hiddenOf(group: ClashGroup, x: Item, floor: Floor): Clash['hidden'] {
   if (group !== 'routes' && group !== 'points') return { walls: [], routes: [], points: [] }
   const e = x as unknown as Route | Point, ids = new Set(wallsOf(e))
-  return { walls: floor.walls.filter(w => ids.has(w.id)), routes: 'points' in e ? [e] : [], points: 'points' in e ? [] : [e] }
+  // The walls next to them tell later whether a wall was joined with another one.
+  const own = floor.walls.filter(w => ids.has(w.id))
+  return { walls: floor.walls.filter(w => own.some(v => v === w || touch(v, w))), routes: 'points' in e ? [e] : [], points: 'points' in e ? [] : [e] }
 }
 /** The pipes and points of one floor that are not at the same place on the other one. */
 function differentHidden(m: Floor, t: Floor): Clash['hidden'] {

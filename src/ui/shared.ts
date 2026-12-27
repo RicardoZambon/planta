@@ -20,9 +20,12 @@ export interface Base {
   home: Home | null
   /** True when `home` is exactly that version. */
   exact: boolean
-  /** A copy that was sent. Without an answer nobody knows yet whether it arrived. */
-  sent?: { tag: string; home: Home }
+  /** Copies that were sent, the newest last. Without an answer nobody knows yet whether one arrived. */
+  sent?: Sent[]
+  /** The joined copy that this device was about to store. The page can close before or after that. */
+  next?: Home
 }
+interface Sent { tag: string; home: Home }
 export interface Bases { load(id: string): Promise<Base | null>; save(b: Base): Promise<void>; remove(id: string): Promise<void>; ids(): Promise<string[]> }
 
 export interface RemoteHome { id: string; name: string; rev: number; tag: string; saved: string; by: string }
@@ -110,6 +113,8 @@ const readRemote = (h: unknown, version: number) => readHome(migrate(h as Record
 
 // --- One round ---
 
+/** So many copies without an answer are remembered. */
+const SENT = 5
 let timer = 0, running: Promise<void> | null = null, lastTyped = 0
 /** The home of the last round that ended with everything on both sides, also the files. */
 let complete = ''
@@ -148,10 +153,12 @@ async function round(): Promise<boolean> {
   if (isBusy()) return false
   for (let turn = 0; turn < 5; turn++) {
     // The base is read first. Everything in it is then also in the copy that is read after it.
-    const base = await bases.load(id)
+    let base = await bases.load(id)
     if (!base) return true
-    const q = new URLSearchParams({ ...(base.tag && { base: base.tag }), ...(base.tag && base.exact && { have: base.tag }), ...(base.sent && { sent: base.sent.tag }) })
-    let got: RemoteHome & { same?: boolean; known: boolean; arrived?: boolean; version: number; home: unknown }
+    // Version 1.2.0 kept only one copy.
+    const sent = [base.sent ?? []].flat()
+    const q = new URLSearchParams({ ...(base.tag && { base: base.tag }), ...(base.tag && base.exact && { have: base.tag }), ...(sent.length && { sent: sent.map(x => x.tag).join(' ') }) })
+    let got: RemoteHome & { same?: boolean; known: boolean; arrived?: string | null; version: number; home: unknown }
     try { got = await call('GET', `homes/${id}?${q.toString()}`) } catch (e) {
       if (e instanceof Failed && e.status === 404 && e.message === 'home') { shared.state = 'gone'; return true }
       throw e
@@ -160,17 +167,25 @@ async function round(): Promise<boolean> {
     const me = shared.user, mine = await copyToJoin(me)
     if (mine === 'busy') return false
     if (!mine || mine.home.id !== id) return true
-    const theirs = got.same ? base.home! : readRemote(got.home, got.version)
+    const old = base.home!
+    // The page closed after the joined copy was stored, and before the base was. The marks of the others tell it. Without
+    // this, what came from the others would look like a change of this person, and would win when they take it back.
+    if (base.next && mine.stored && reached(mine.home, base.next) && !reached(old, base.next)) { base = { id, tag: base.tag, home: base.next, exact: true }; await bases.save(base) }
+    const theirs = got.same ? old : readRemote(got.home, got.version)
     // A server that does not know the version of the base was set back, or somebody put the home there again.
     // What is missing there was then not removed by a person, so the base does not count.
-    const common = got.arrived ? base.sent!.home : got.known ? base.home : null
+    const landed = sent.find(x => x.tag === got.arrived)
+    const common = landed ? landed.home : got.known ? base.home : null
+    // The copy that arrived is the new base at once. With the old one, a pipe that came back with undo would look like
+    // a pipe that others removed, when this round breaks too.
+    if (landed && mine.stored) { base = { id, tag: landed.tag, home: landed.home, exact: false }; await bases.save(base) }
     const joined = join(common ?? guess(mine.home, theirs), mine.home, theirs, { me, they: got.by }).home
     // The files go first. Nobody then gets a home whose photos are not there.
     const files = await sendFiles(id, joined)
     let { tag } = got
     if (contentOf(joined) !== contentOf(theirs)) {
       const next = uid()
-      if (mine.stored) await bases.save({ ...base, sent: { tag: next, home: mine.home } })
+      if (mine.stored) await bases.save({ ...base, sent: [...(landed ? [] : sent), { tag: next, home: mine.home }].slice(-SENT) })
       try { await call<RemoteHome>('PUT', `homes/${id}`, { was: tag, tag: next, version: VERSION, home: joined }) } catch (e) {
         // Somebody was faster. The next turn joins their changes too.
         if (e instanceof Failed && e.status === 409) continue
@@ -179,9 +194,10 @@ async function round(): Promise<boolean> {
       tag = next
     }
     // From here the server has everything of this copy, also when the person is busy and the joined home must wait.
-    if (mine.stored && tag !== base.tag) await bases.save({ id, tag, home: mine.home, exact: false })
+    const news = contentOf(joined) !== contentOf(mine.home)
+    if (mine.stored && (news || tag !== base.tag)) await bases.save({ id, tag, home: mine.home, exact: false, ...(news && { next: joined }) })
     if (home.value.id !== id) return true
-    const stored = contentOf(joined) === contentOf(mine.home) ? mine.stored : await takeJoined(joined, mine, me)
+    const stored = !news ? mine.stored : await takeJoined(joined, mine, me)
     if (!stored) return false
     if (tag !== base.tag || !base.exact) await bases.save({ id, tag, home: joined, exact: true })
     if (home.value.id !== id) return true
@@ -196,6 +212,8 @@ async function round(): Promise<boolean> {
   }
   return false
 }
+/** True when `h` has every mark of `other`. */
+const reached = (h: Home, other: Home) => Object.entries(other.seen).every(([k, v]) => (h.seen[k] ?? 0) >= v)
 /** Without a base, the marks of the devices can still tell that one copy has everything of the other. */
 function guess(mine: Home, theirs: Home): Home | null {
   const r = relation(mine, theirs)
@@ -206,7 +224,7 @@ function noteChecked(id: string) { shared.checked = shared.now = Date.now(); wri
 /** The files that the server has for sure, and when it said that it is full. */
 const there = new Map<string, Set<string>>()
 let fullAt = 0
-/** Returns false when the server has no space for a file. The home itself goes on. */
+/** Returns false when the server cannot take a file. The home itself goes on. */
 async function sendFiles(id: string, h: Home): Promise<boolean> {
   const used = [...usedPhotos(h)]
   if (used.every(f => there.get(id)?.has(f))) return true
@@ -218,7 +236,8 @@ async function sendFiles(id: string, h: Home): Promise<boolean> {
     const b = await readFileHere(id, f)
     if (!b?.size) continue
     try { await send('PUT', `homes/${id}/files/${f}`, b, 180000) } catch (e) {
-      if (e instanceof Failed && e.status === 413) { fullAt = Date.now(); return false }
+      // Without a connection or a login the home cannot go either.
+      if (e instanceof Failed && e.status !== 0 && e.status !== 401) { fullAt = Date.now(); return false }
       throw e
     }
     known.add(f)
@@ -335,8 +354,9 @@ export const openShared = (id: string) => act(async () => {
   await storeHome(h)
   await bases.save({ id, tag: r.tag, home: h, exact: true })
   await linkedAgain()
-  noteChecked(id)
-  await switchHome(id); await refreshHomes(); ui.ready = true; ui.dialog = null
+  await switchHome(id); await refreshHomes()
+  if (home.value.id === id) noteChecked(id)
+  ui.ready = true; ui.dialog = null
   await syncNow()
   return true
 })

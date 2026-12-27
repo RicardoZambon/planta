@@ -5,7 +5,7 @@ import { layerOf, pointStyle } from '../core/catalog'
 import type { DrillReport, Finding, WallElement } from '../core/drill'
 import { cross } from '../core/geometry'
 import { frameOf, fromWall, sToView, viewToS } from '../core/walls'
-import { floor, home, name, numText, select, tr, ui, wallFrom } from './app'
+import { floor, home, name, numText, select, tr, ui, wallFrom, versionOf } from './app'
 import { howText } from './words'
 import { isOld, isShared, shared } from './shared'
 import { sharedText } from './sharedText'
@@ -102,7 +102,7 @@ const verdict = computed(() => {
         </div>
         <button v-for="f in report.findings" :key="f.element.id + (f.element.aside ?? '')" class="item" :class="f.level" @click="f.element.floor === floor.id && select(f.element.type, f.element.id)">
           <svg width="30" height="30" viewBox="-17 -17 34 34"><Sign :layer="f.element.layer" :point="f.element.pointKind" /></svg>
-          <div><b>{{ title(f.element) }}</b><p v-if="f.element.aside"><b>{{ tr(`Versão de ${f.element.aside}, sem escolha ainda`, `Version of ${f.element.aside}, not chosen yet`) }}</b></p>
+          <div><b>{{ title(f.element) }}</b><p v-if="f.element.aside !== undefined"><b>{{ versionOf(f.element.aside) + tr(', sem escolha ainda', ', not chosen yet') }}</b></p>
             <p><b class="num">{{ f.clearance > 0 ? `${numText(f.clearance)} cm` : tr('No ponto', 'At the point') }}</b> {{ way(f) }}<template v-if="!f.element.inside">, {{ tr('fora desta parede', 'outside this wall') }}</template></p>
             <p>{{ depthText(f) }}.</p>
             <p>{{ tr('Como se sabe', 'How it is known') }}: {{ howText(f.element.source.how, ui.lang) }}, {{ tr(`pode errar ${f.margin} cm`, `can be ${f.margin} cm wrong`) }}.{{ f.element.source.note ? ' ' + f.element.source.note.replace(/\.?$/, '.') : '' }}</p>

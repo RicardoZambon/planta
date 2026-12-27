@@ -63,7 +63,18 @@ export class PostgresStore implements Store {
       throw e
     } finally { c.release() }
   }
-  async removeHome(id: string) { await this.rows('with gone as (update homes set removed = now() where id = $1 and removed is null returning id) delete from tags where home in (select id from gone)', id) }
+  async removeHome(id: string) {
+    const c = await this.pool.connect()
+    try {
+      await c.query('begin')
+      // The second statement starts after the row is locked. So it also sees the tag of a save that was faster.
+      if ((await c.query('update homes set removed = now() where id = $1 and removed is null returning id', [id])).rows.length) await c.query('delete from tags where home = $1', [id])
+      await c.query('commit')
+    } catch (e) {
+      await c.query('rollback').catch(() => {})
+      throw e
+    } finally { c.release() }
+  }
   async purge(before: Date) { return (await this.rows<{ id: string }>('delete from homes where removed < $1 returning id', before)).map(r => r.id) }
   async versions(id: string) { return (await this.rows<{ rev: number; saved: Date; by: string }>('select v.rev, v.saved, v.by_name as by from versions v join homes h on h.id = v.home where h.id = $1 and h.removed is null order by v.rev desc', id)).map(r => ({ ...r, saved: r.saved.toISOString() })) }
   async version(id: string, rev: number) {

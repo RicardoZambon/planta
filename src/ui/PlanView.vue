@@ -10,7 +10,7 @@ import { snapAlong, snapFurniture, snapPoint, snapRoomCorner, type Snap } from '
 import { parseLength, parseSize } from '../core/units'
 import { faceSpans, frameOf, fromWall, resolveSpot, spanAt, toWall, wallOutline } from '../core/walls'
 import { roomAt } from '../core/rooms'
-import { areaText, cancelPreview, clashes, cm, commit, edit, faces, finishRoute, floor, floorsSorted, name, photoUrl, preview, removeSelected, say, sayMoved, select, selected, setTool, tr, ui, wallFrom } from './app'
+import { areaText, cancelPreview, clashes, cm, commit, edit, faces, finishRoute, floor, floorsSorted, name, photoUrl, preview, removeSelected, sameCopy, say, sayMoved, select, selected, setTool, tr, ui, wallFrom } from './app'
 import { FILLS, ROOM_FILLS, planSymbol } from './symbols'
 import NumField from './NumField.vue'
 import Sign from './Sign.vue'
@@ -221,7 +221,7 @@ function useTyped() {
 }
 
 // --- Dragging ---
-type Drag = { type: 'wall' | 'node' | 'furniture' | 'rotate' | 'opening' | 'point' | 'vertex' | 'image'; id: string; from: Vec; grab: Vec; index: number; records?: number; base: string; moved: boolean }
+type Drag = { type: 'wall' | 'node' | 'furniture' | 'rotate' | 'opening' | 'point' | 'vertex' | 'image'; id: string; from: Vec; grab: Vec; index: number; records?: number; base: string; still: () => boolean; moved: boolean }
 let drag: Drag | null = null
 let pan: { x: number; y: number } | null = null
 let press: { x: number; y: number; moved: boolean; hit: { type: string; id: string; index: number } | null } | null = null
@@ -264,7 +264,7 @@ function begin(hit: { type: string; id: string; index: number }, p: Vec): Drag |
   if (hit.type === 'node') { const w = f.walls.find(x => x.id === hit.id)!; from = { ...(hit.index ? w.b : w.a) } }
   if (hit.type === 'furniture' || hit.type === 'rotate') { const o = f.furniture.find(x => x.id === hit.id); if (!o) return null; from = { x: o.x, y: o.y } }
   if (hit.type === 'image') from = { x: f.image!.x, y: f.image!.y }
-  return { type: hit.type as Drag['type'], id: hit.id, index: hit.index, from, grab: p, base: JSON.stringify(f), moved: false }
+  return { type: hit.type as Drag['type'], id: hit.id, index: hit.index, from, grab: p, base: JSON.stringify(f), still: sameCopy(), moved: false }
 }
 function move(e: PointerEvent) {
   const p = toPlan(e)
@@ -284,6 +284,8 @@ function move(e: PointerEvent) {
     pan = { x: e.clientX, y: e.clientY }
     return
   }
+  // Another device can change the home while the window has no focus. The floor of the press is old then.
+  if (drag && !drag.still()) { drag = null; busy.value = false }
   if (drag && press?.moved) { drag.moved = true; busy.value = true; dragTo(drag, p); return }
   cursor.value = p
 }

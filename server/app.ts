@@ -190,9 +190,11 @@ export function createApp({ store, files, code, site, now = () => new Date() }: 
         if (!h) throw new Refused(404, 'home')
         const { body, version, ...head } = h
         if (query.get('have') === h.tag) return { ...head, same: true, known: true }
-        // The device asks about two versions: the last one that it had, and one that it sent without getting an answer.
-        const has = (k: string) => { const t = query.get(k); return t ? store.hasTag(id, t) : false }
-        return { ...head, known: await has('base'), arrived: await has('sent'), version, home: body }
+        // The device asks about the last version that it had, and about those that it sent without getting an answer.
+        const base = query.get('base') ?? '', sent = (query.get('sent') ?? '').split(' ').filter(Boolean).slice(-5).reverse()
+        /** The newest one that arrived. */
+        const latest = async () => { for (const t of sent) if (await store.hasTag(id, t)) return t; return null }
+        return { ...head, known: base !== '' && (await store.hasTag(id, base)), arrived: await latest(), version, home: body }
       }
       if (method === 'PUT') {
         const b = await json(q, HOME_BYTES)

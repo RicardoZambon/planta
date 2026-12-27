@@ -2,7 +2,7 @@ manifestVersion: 1
 id: zambon-planta
 category: files
 name: Planta
-version: "1.2.0"
+version: "1.2.1"
 tagline: A map of your own home, with what is inside the walls
 icon: https://raw.githubusercontent.com/RicardoZambon/planta/main/deploy/umbrel/icon.svg
 description: >-
@@ -25,7 +25,8 @@ description: >-
   The first account needs a code. It is the password of this app, shown by Umbrel. Available in Portuguese (Brazil) and
   English.
 releaseNotes: >-
-  First version with a shared home.
+  Choosing between two versions of a floor or a wall no longer drops or moves a pipe. Changes that were undone while the
+  connection was bad stay. A photo that the server cannot store no longer holds back the home.
 developer: Ricardo Zambon
 website: https://github.com/RicardoZambon/planta
 dependencies:

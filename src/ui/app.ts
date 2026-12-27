@@ -74,6 +74,8 @@ export const ui = reactive({
 })
 
 export const tr = (pt: string, en: string) => (ui.lang === 'pt' ? pt : en)
+/** Nobody knows the author of a version that was in the home until now. */
+export const versionOf = (by: string) => by ? tr(`Versão de ${by}`, `Version of ${by}`) : tr('Outra versão', 'The other version')
 export const name = (x: { pt: string; en: string }) => (ui.lang === 'pt' ? x.pt : x.en)
 export const cm = (n: number, unit: 'auto' | 'cm' = 'auto') => formatLength(n, ui.lang, unit)
 export const numText = (n: number) => formatNumber(n, ui.lang)
@@ -138,6 +140,8 @@ export function watchPointers() {
   window.addEventListener('blur', () => pressed.clear())
 }
 /** True while a person drags or types. Nothing else may change the home then. */
+/** For a view that remembers something of the home. The answer turns false when another copy takes its place. */
+export function sameCopy(): () => boolean { const h = raw(); return () => raw() === h }
 export const isBusy = () => dragging || pressed.size > 0 || hooks.typing()
 /** The shared home of a server listens here. Without a server nobody does. */
 export const hooks = { changed: () => {}, opened: () => {}, typing: () => false, removing: async (_id: string) => {} }
@@ -284,6 +288,8 @@ export function saveHomeFile(h: Home, getFile: (id: string) => Promise<Blob | nu
 export const refreshHomes = async () => { homes.value = await storage.list() }
 
 function begin(h: Home, revision: number) {
+  // A round that runs must see that this is another copy. It joins the two then.
+  changes++
   rev = revision
   log = new History(h)
   mark = { seen: h.seen, changed: h.changed }

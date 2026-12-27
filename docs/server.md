@@ -33,12 +33,14 @@ Nothing changes on the screen from outside while a person drags or types.
 
 Each version has a random tag, and the server remembers the tags. When it does not know the tag of a device, it was set back to a backup, or the home was removed and shared again. The device then does not take missing things for removed things. The marks of the devices tell which copy is newer. When both are, everything of both stays, and the app asks about the differences.
 
-A device writes its own copy first, and the common copy after it. If the page closes between the two, nothing counts as removed by mistake.
+A device writes its own copy first, and the common copy after it. It also notes which copy it is about to write. If the page closes between the two, nothing counts as removed by mistake, and no change of the others counts as its own.
 
 ## The drill check
 
 - Pipes of both versions count until somebody chooses.
-- Choosing another version of a whole floor keeps the pipes that only this floor had. The app says how many. A pipe too many is better than one that is missing.
+- The choice of a whole floor never decides about a pipe in silence, whichever version wins. A pipe that only the other version has stays, and the app says how many there are. When a pipe is different in the two versions, the app asks about that pipe alone. A pipe too many is better than one that is missing.
+- A pipe that moves to the walls of the other version keeps its distance to the nearest corner. This is the same rule as when a person moves a wall. Without its wall, it keeps its place on the plan.
+- Removing a wall in a choice leaves its pipes and points on the plan.
 - The panel says when the copy was last compared with the server. After two minutes without an answer it warns that somebody else can have recorded a pipe since then.
 
 ## Accounts
@@ -58,7 +60,7 @@ A device writes its own copy first, and the common copy after it. If the page cl
 
 ## Tests
 
-`npm run check` tests the joining and the server in memory. The same server tests run on a real, **empty** database:
+`npm run check` tests the joining and the server in memory. One test makes up long stories with two devices and two tabs: changes in any order, lost connections, lost answers, closed pages, backups. Nothing that somebody recorded may disappear unless a person who saw it took it away. More stories: `SEED=1000 STORIES=2000 npx vitest run tests/shared.property.test.ts`. The same server tests run on a real, **empty** database:
 
 ```
 PLANTA_TEST_DB=postgres://user:password@localhost:5432/test npx vitest run tests/server.test.ts

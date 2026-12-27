@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Clash, Floor, Parent } from '../core/types'
 import { settle } from '../core/join'
-import { cm, edit, home, places, say, select, tr, ui } from './app'
+import { cm, edit, home, places, say, select, tr, ui, versionOf } from './app'
 import { isDay } from '../core/care'
 import { dayText, momentText } from './dates'
 import { pathOf, pathText } from '../core/places'
@@ -37,7 +37,10 @@ function look(c: Clash) { ui.floorId = c.floor!; ui.view = 'plan'; ui.tool = 'se
 function choose(c: Clash, w: 'keep' | 'other') {
   const r = edit(h => settle(h, c.id, w))
   if (!r.done) say(tr('Esta versão não tem mais lugar na casa, porque o andar, a parede ou o móvel mudou depois. Ela continua aqui.', 'This version has no place in the home any more, because the floor, the wall or the furniture changed later. It stays here.'))
-  else if (r.kept) say(tr(`${r.kept} canos ou pontos só existiam na outra versão. Eles ficaram, por segurança. Apague os que não existem.`, `${r.kept} pipes or points were only in the other version. They stay, to be careful. Remove those that do not exist.`))
+  else if (r.kept || r.asked) say([
+    r.kept && tr(`${r.kept} canos ou pontos da versão que saiu ficaram, por segurança. Apague os que não existem.`, `${r.kept} pipes or points of the version that went away stay, to be careful. Remove those that do not exist.`),
+    r.asked && tr(`${r.asked} canos ou pontos são diferentes nas duas versões. Escolha um por um.`, `${r.asked} pipes or points are different in the two versions. Choose for each one.`),
+  ].filter(Boolean).join(' '))
   if (!home.value.clashes.length) ui.dialog = null
 }
 </script>
@@ -48,7 +51,7 @@ function choose(c: Clash, w: 'keep' | 'other') {
     <h3>{{ word(c) }}{{ c.group !== 'home' && c.name ? `: ${c.name}` : '' }}</h3>
     <div class="sides">
       <div><b>{{ tr('Na casa agora', 'In the home now') }}</b><p v-for="l in lines(c, kept(c))" :key="l">{{ l }}</p><button @click="choose(c, 'keep')">{{ c.other ? tr('Ficar com esta', 'Keep this one') : tr('Manter', 'Keep it') }}</button></div>
-      <div><b>{{ c.other ? tr(`Versão de ${c.by}`, `Version of ${c.by}`) : tr(`${c.by} removeu`, `${c.by} removed it`) }}</b><p v-for="l in lines(c, c.other as Any | null)" :key="l">{{ l }}</p><button @click="choose(c, 'other')">{{ c.other ? tr('Usar esta', 'Use this one') : tr('Remover', 'Remove it') }}</button></div>
+      <div><b>{{ c.other ? versionOf(c.by) : tr(`${c.by} removeu`, `${c.by} removed it`) }}</b><p v-for="l in lines(c, c.other as Any | null)" :key="l">{{ l }}</p><button @click="choose(c, 'other')">{{ c.other ? tr('Usar esta', 'Use this one') : tr('Remover', 'Remove it') }}</button></div>
     </div>
     <p class="small muted">{{ momentText(c.at) }} <button v-if="canShow(c)" class="link" @click="look(c)">{{ tr('Ver na planta', 'See on the plan') }}</button></p>
   </section>

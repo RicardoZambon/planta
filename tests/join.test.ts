@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { demoHome } from '../src/core/demo.ts'
 import { checkDrill, elevation } from '../src/core/drill.ts'
-import { moveWall, removeFurniture, removeWall, splitWall } from '../src/core/edit.ts'
+import { moveWall, removeFurniture, removeWall, setFloorHeight, splitWall } from '../src/core/edit.ts'
 import { exportHome, importHome, readHome } from '../src/core/file.ts'
 import { join, settle } from '../src/core/join.ts'
 import type { Home, Route } from '../src/core/types.ts'
-import { inWall } from '../src/core/types.ts'
-import { frameOf, toWall } from '../src/core/walls.ts'
+import { inWall, newHome } from '../src/core/types.ts'
+import { frameOf, resolveSpot, toWall } from '../src/core/walls.ts'
+import { wall } from './helpers.ts'
 import { dice, randomHome, randomRoute, trace } from './invented.ts'
 
 const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T
@@ -145,10 +146,64 @@ describe('pipes in a home that two people change', () => {
 })
 
 describe('a choice', () => {
-  const floorClash = () => { const r = three(h => { h.floors[0].height += 10 }, h => { h.floors[0].height += 20 }); expect(r.clashes).toHaveLength(1); return r.home }
+  const floorClash = () => { const r = three(h => { setFloorHeight(h.floors[0], h.floors[0].height + 10) }, h => { setFloorHeight(h.floors[0], h.floors[0].height + 20) }); expect(r.clashes).toHaveLength(1); return r.home }
   it('of another floor keeps a pipe that somebody recorded later', () => {
     const h = floorClash(); h.floors[0].routes.push({ ...copy(h.floors[0].routes[0]), id: 'later' })
-    expect(settle(h, h.clashes[0].id, 'other')).toEqual({ done: true, kept: 1 }); expect(h.floors[0].routes.some(x => x.id === 'later')).toBe(true); expect(h.clashes).toEqual([]); readHome(copy(h))
+    expect(settle(h, h.clashes[0].id, 'other')).toEqual({ done: true, kept: 1, asked: 0 }); expect(h.floors[0].routes.some(x => x.id === 'later')).toBe(true); expect(h.clashes).toEqual([]); readHome(copy(h))
+  })
+  // One wall, 400 long. The pipe goes up at 300, measured from the start.
+  const one = () => { const h = newHome('', 'g'); h.floors[0].walls = [wall('w', 0, 0, 400, 0, 15), wall('v', 0, 0, 0, 300, 15)]; h.floors[0].routes = [up('old', 100)]; return h }
+  const up = (id: string, s: number): Route => ({ id, kind: 'cold', name: id, diameter: 2.5, circuit: null, points: [{ wall: 'w', s, z: 20, side: 'R', depth: 5 }, { wall: 'w', s, z: 200, side: 'R', depth: 5 }], source: { how: 'measured', note: '' }, photos: [] })
+  /** The findings of a hole at x on the plan. */
+  const hole = (h: Home, x: number) => { const f = h.floors[0], w = f.walls.find(v => v.id === 'w') ?? f.walls[0]; return checkDrill(h, f, w, { side: 'R', s: toWall(frameOf(w), { x, y: 0 }).s, z: 100, depth: 8, bitMm: 8 }).findings.filter(x => x.level === 'hit').map(x => x.element.id) }
+  const longer = (h: Home) => { moveWall(h.floors[0], h.floors[0].walls[1], { x: -100, y: 0 }) }
+  for (const choice of ['keep', 'other'] as const) it(`(${choice}) of a floor keeps the pipe of the other version at its real place`, () => {
+    for (const mover of [0, 1]) {
+      const b = one(), sides = [copy(b), copy(b)]
+      longer(sides[mover]); sides[1 - mover].floors[0].routes.push(up('new', 300))
+      const { home } = join(b, sides[0], sides[1], who); expect(home.clashes).toHaveLength(1); expect(hole(home, 300)).toContain('new')
+      const r = settle(home, home.clashes[0].id, choice); expect(r).toEqual({ done: true, kept: (choice === 'keep') === (mover === 1) ? 1 : 0, asked: 0 })
+      expect(hole(home, 300)).toEqual(['new'])
+      // The old pipe was measured from the corner that moved. It goes with it in both versions.
+      expect(hole(home, choice === 'keep' === (mover === 1) ? 0 : 100)).toEqual(['old']); readHome(copy(home))
+    }
+  })
+  it('of a floor asks about a pipe that is different in the two versions', () => {
+    const b = one(), m = copy(b), t = copy(b); m.floors[0].height += 10; t.floors[0].height += 20
+    const { home } = join(b, m, t, who); home.floors[0].routes[0] = up('old', 190)
+    expect(settle(home, home.clashes[0].id, 'other')).toEqual({ done: true, kept: 0, asked: 1 })
+    expect(hole(home, 100)).toEqual(['old']); expect(hole(home, 190)).toEqual(['old']); readHome(copy(home))
+    settle(home, home.clashes[0].id, 'other'); expect(hole(home, 100)).toEqual([]); expect(hole(home, 190)).toEqual(['old']); expect(home.clashes).toEqual([])
+  })
+  it('of a pipe finds its place in a wall that changed later', () => {
+    const b = one(), m = copy(b), t = copy(b); m.floors[0].routes = [up('old', 300)]; t.floors[0].routes = [up('old', 200)]
+    const { home } = join(b, m, t, who); longer(home); expect(hole(home, 300)).toEqual(['old'])
+    settle(home, home.clashes[0].id, 'other'); expect(hole(home, 300)).toEqual(['old']); expect(hole(home, 200)).toEqual([])
+  })
+  it('of a pipe finds its place in a wall that was cut or joined later', () => {
+    for (const s of [130, 180, 250, 320]) {
+      const b = one(), m = copy(b), t = copy(b); m.floors[0].routes = [up('old', s)]; t.floors[0].routes = [up('old', 20)]
+      const { home } = join(b, m, t, who), f = home.floors[0]; splitWall(f, f.walls[0], 200)
+      settle(home, home.clashes[0].id, 'other'); expect(resolveSpot(f, f.routes[0].points[0])).toMatchObject({ x: s, y: 2.5 })
+      // The other way: the copies have two walls, and the home has one by now.
+      const c = one(), whole = copy(c.floors[0].walls[0]); splitWall(c.floors[0], c.floors[0].walls[0], 200)
+      const p = copy(c), q = copy(c); p.floors[0].routes = [up('old', s / 2)]; q.floors[0].routes = [up('old', 20)]
+      const r = join(c, p, q, who).home, g = r.floors[0]; g.walls = [whole, g.walls[1]]
+      settle(r, r.clashes[0].id, 'other'); expect(resolveSpot(g, g.routes[0].points[0])).toMatchObject({ x: s / 2, y: 2.5 })
+    }
+  })
+  it('that removes a wall leaves the pipes and points on the plan', () => {
+    const b = one(), m = copy(b), t = copy(b); removeWall(m.floors[0], 'v'); t.floors[0].walls[1].note = 'brick'
+    const { home } = join(b, m, t, who), f = home.floors[0], at = { wall: 'v', s: 100, z: 30, side: 'L' as const, depth: 0 }
+    f.routes.push({ ...up('late', 0), points: [at] }); f.points.push({ id: 'p', kind: 'socket', name: '', layer: 'conduit', at, w: 8, h: 12, circuit: null, source: { how: 'measured', note: '' }, photos: [] })
+    expect(settle(home, home.clashes[0].id, 'other')).toEqual({ done: true, kept: 2, asked: 0 })
+    readHome(copy(home)); expect(f.walls.map(w => w.id)).toEqual(['w'])
+    for (const s of [f.routes.find(r => r.id === 'late')!.points[0], f.points[0].at]) expect(resolveSpot(f, s)).toMatchObject({ y: 100, z: 30 })
+  })
+  it('of a floor keeps a room that holds something', () => {
+    const b = one(), m = copy(b), t = copy(b); m.floors[0].height += 10; t.floors[0].height += 20
+    const { home } = join(b, m, t, who); home.floors[0].rooms.push({ id: 'R', name: 'R', at: { x: 1, y: 1 }, color: 0 }); home.places.push({ id: 'BOX', kind: 'box', name: 'BOX', parent: { t: 'room', id: 'R' }, col: 0, height: null, order: 0, photos: [] })
+    settle(home, home.clashes[0].id, 'other'); expect(home.floors[0].rooms).toHaveLength(1); expect(home.places).toHaveLength(1)
   })
   it('stays open when its floor is gone', () => {
     const r = three(h => { h.floors[0].routes[0].diameter = 7 }, h => { h.floors[0].routes[0].diameter = 9 }), h = r.home
