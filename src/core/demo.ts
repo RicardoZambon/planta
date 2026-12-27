@@ -44,7 +44,7 @@ export function demoHome(lang: 'pt' | 'en'): Home {
   open(g, 'door', 915, -7, 260, 220, 0, zero, zero, true)
   open(g, 'window', -7, 200, 200, 120, 100, zero, zero, true)
   open(g, 'window', 560, -7, 120, 100, 110, zero, zero, true)
-  open(g, 'window', 525, 552, 60, 60, 160, zero, zero)
+  open(g, 'window', 578, 552, 50, 60, 160, zero, zero)
   open(g, 'window', 210, 742, 160, 120, 100, zero, zero, true)
   open(up, 'door', 350, 407, 80, 210, 0, { x: 350, y: 350 }, { x: 420, y: 407 })
   open(up, 'window', 210, -7, 160, 120, 100, zero, zero, true)
