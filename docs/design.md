@@ -1,6 +1,6 @@
 # Planta: design
 
-Planta is a map of a real home. It answers three questions.
+Planta is a map of a real home. It answers four questions.
 
 1. "I want to drill here. What is behind this wall?"
 2. "Where is my drill?"
@@ -43,8 +43,10 @@ A panel shows the selected element. It is at the side on a desktop and at the bo
 - **A box without a recorded pipe or conduit gives a warning** above and below it.
 - **Inside measures come first.** People measure from wall face to wall face. The room tool and the length fields use that measure.
 - **Undo keeps snapshots.** The model is small, because photos are outside it.
-- **Storage is behind one interface.** The app uses IndexedDB. See [server-plan.md](server-plan.md) for a later home server.
-- **No network.** A content policy in the page blocks outside requests.
+- **Storage is behind one interface.** The app uses IndexedDB.
+- **No network without your own server.** The page speaks only to the address that it came from, and only when a Planta server delivered it. A content policy blocks the rest.
+- **The device joins copies, not the server.** The rules are then the same with and without a connection, and they have tests without a database. See [server.md](server.md).
+- **Records in a wall stay where somebody measured them.** When a wall moves or gets longer, each pipe and box keeps its distance to the nearest corner. The app says how many records moved. The joint of two walls in one line is not a corner.
 - **Dates are plain days.** They have no time zone. The next date of a task counts from the last service, not from the plan.
 - **No false promise of reminders.** A closed page cannot notify. The app says so and gives a calendar file.
 - **Marks tell which copy is newer.** Each device puts its own mark on a home with each change. A copy is newer only when it has all marks of the other one. Clocks of two devices are never compared.
@@ -65,3 +67,4 @@ The drawing is the hero. The memorable element is the tape measure: every dimens
 5. Photos and plan image.
 6. Polish, review and README.
 7. Care records, attachments, moving between devices, and use without a connection.
+8. Optional server with a shared home.

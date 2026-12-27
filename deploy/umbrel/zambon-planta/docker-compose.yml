@@ -1,0 +1,35 @@
+version: "3.7"
+
+services:
+  server:
+    # The digest pins the image. deploy/umbrel/README.md in the Planta repository says how to change it.
+    image: ghcr.io/ricardozambon/planta:1.2.0
+    user: "1000:1000"
+    networks:
+      - postgresql
+    ports:
+      - "8715:8080"
+    environment:
+      DB_HOST: postgresql
+      DB_PORT: 5432
+      DB_NAME: planta
+      DB_USER: planta
+      DB_PASSWORD: ${APP_PASSWORD}
+      # The code for the first account, and for a forgotten password.
+      PLANTA_CODE: ${APP_PASSWORD}
+    volumes:
+      - ${APP_DATA_DIR}/data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: on-failure
+    stop_grace_period: 10s
+
+networks:
+  postgresql:
+    name: postgresql
+    external: true

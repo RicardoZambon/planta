@@ -13,16 +13,19 @@ The app speaks Brazilian Portuguese and English.
 
 ## Open it
 
-There are two ways.
+There are three ways.
 
 - **On the web:** https://ricardozambon.github.io/planta/. After the first visit it also opens without a connection. The browser can install it as an app.
 - **From a disk:** open `dist/index.html` in a browser. It is one file with everything inside. No installation and no server.
+- **On your own server:** the household shares the same home, with a login. See [The shared home](docs/server.md) and [Planta on Umbrel](deploy/umbrel/README.md).
 
-Both are the same app, but each address has its own data.
+All are the same app, but each address has its own data.
 
 The first screen offers an empty home, an example home, or a file that you exported before. The example home is invented.
 
 ## Your data
+
+This part is about the web page and the single file. With your own server, a shared home is also there.
 
 - Everything stays in your browser, on your device.
 - There is no account and no telemetry. The page sends nothing. On the web it only loads its own files, and its content policy blocks every other site.
@@ -32,13 +35,13 @@ The first screen offers an empty home, an example home, or a file that you expor
 
 ## Computer and phone
 
-The two copies do not update each other. A file carries the home from one to the other.
+Without your own server, the two copies do not update each other. A file carries the home from one to the other.
 
 1. On the first device, open the home menu and choose *Export to one file*, or *Send the file* on a phone.
 2. Send the file to yourself.
 3. On the other device, open the home menu and choose *Open a file*.
 
-If the home is already there, Planta says which copy is newer and lists the differences. It replaces nothing before you choose. When both copies changed, you can keep both. Planta does not merge them.
+If the home is already there, Planta says which copy is newer and lists the differences. It replaces nothing before you choose. When both copies changed, you can keep both. Planta does not merge files. Only the [shared home](docs/server.md) joins changes.
 
 On an iPhone, the installed app and the browser have separate data. Export from the browser and open the file in the installed app.
 
@@ -100,7 +103,7 @@ Search shows the path, such as *Garage > Blue cabinet > Drawer 2*. *Show in 3D* 
 
 ## Work on the code
 
-You need Node 24.
+You need Node 24. `npm run check` is the one command that must pass before a commit.
 
 ```
 npm install
@@ -108,9 +111,11 @@ npm run dev        # http://localhost:5391
 npm run check      # tests, type check and build
 ```
 
-`src/core` holds the rules, without any interface code, and has the tests. `src/ui` holds the screens and `src/three` the 3D view. `npm run check` also writes `dist`. Commit it with the change.
+`src/core` holds the rules, without any interface code, and has the tests. `src/ui` holds the screens and `src/three` the 3D view. `server` holds the optional server. `npm run check` also writes `dist`. Commit it with the change.
 
 To publish, copy all files of `dist` together. `sw.js` and `index.html` carry the same version and must not be mixed. Then the page works without a connection. With `index.html` alone the page still works, but only with a connection.
 
 - [Design](docs/design.md)
-- [Plan for a home server](docs/server-plan.md)
+- [The shared home](docs/server.md)
+- [Planta on Umbrel](deploy/umbrel/README.md)
+- [Plan: exchange with ControlHome](docs/controlhome.md)

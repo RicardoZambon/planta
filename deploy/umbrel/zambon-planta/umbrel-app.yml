@@ -1,0 +1,46 @@
+manifestVersion: 1
+id: zambon-planta
+category: files
+name: Planta
+version: "1.2.0"
+tagline: A map of your own home, with what is inside the walls
+icon: https://raw.githubusercontent.com/RicardoZambon/planta/main/deploy/umbrel/icon.svg
+description: >-
+  Planta answers four questions. I want to drill here, what is behind this wall? Where is my drill? Does this wardrobe
+  fit in that room? What needs care soon, and where is its invoice?
+
+
+  Draw the rooms, record pipes and wires, store your things in drawers, and keep warranties and invoices. The household
+  shares the same home on computers and phones. An open page works without a connection and joins the changes later.
+  When two people changed the same thing, Planta shows both versions.
+
+
+  Planta only knows what somebody recorded. It never says that a point is safe to drill.
+
+
+  Before the first use, make its database once in the PostgreSQL app:
+  https://github.com/RicardoZambon/planta/blob/main/deploy/umbrel/README.md
+
+
+  The first account needs a code. It is the password of this app, shown by Umbrel. Available in Portuguese (Brazil) and
+  English.
+releaseNotes: >-
+  First version with a shared home.
+developer: Ricardo Zambon
+website: https://github.com/RicardoZambon/planta
+dependencies:
+  - zambon-postgresql
+repo: https://github.com/RicardoZambon/planta
+support: https://github.com/RicardoZambon/planta/issues
+port: 8715
+gallery:
+  - https://raw.githubusercontent.com/RicardoZambon/planta/main/deploy/umbrel/gallery/1-plan.jpg
+  - https://raw.githubusercontent.com/RicardoZambon/planta/main/deploy/umbrel/gallery/2-drill.jpg
+  - https://raw.githubusercontent.com/RicardoZambon/planta/main/deploy/umbrel/gallery/3-space.jpg
+  - https://raw.githubusercontent.com/RicardoZambon/planta/main/deploy/umbrel/gallery/4-things.jpg
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+deterministicPassword: true
+submitter: Ricardo Zambon
+submission: https://github.com/RicardoZambon/planta
