@@ -1,0 +1,224 @@
+import type { Floor, Home, Parent, PhotoInfo, Source, Spot, Vec } from './types'
+import { FORMAT, VERSION, inWall } from './types'
+import { LAYERS, POINTS } from './catalog'
+
+/** One file with the whole home. Photos are inside, as base64 text. */
+export interface PlantaFile {
+  format: typeof FORMAT
+  version: number
+  exportedAt: string
+  home: Home
+  photos: Record<string, { mime: string; data: string }>
+}
+
+export type FileProblem = 'not-json' | 'not-planta' | 'newer' | 'broken'
+export class FileError extends Error {
+  readonly problem: FileProblem
+  readonly where: string
+  constructor(problem: FileProblem, where = '') {
+    super(`${problem} ${where}`.trim())
+    this.problem = problem
+    this.where = where
+  }
+}
+
+type Raw = Record<string, unknown>
+const isRaw = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+// --- Migrations: each step changes a file of version n into version n + 1. ---
+
+const spotsOf = (floor: Raw): Raw[] => [
+  ...((floor.routes as Raw[] | undefined) ?? []).flatMap(r => (r.points as Raw[] | undefined) ?? []),
+  ...((floor.points as Raw[] | undefined) ?? []).map(p => p.at as Raw),
+]
+
+const MIGRATIONS: Record<number, (home: Raw) => void> = {
+  // Version 1 always measured the depth from side L, had no slab, and kept only one loan.
+  1: home => {
+    for (const f of (home.floors as Raw[] | undefined) ?? []) {
+      f.slab ??= 15
+      for (const s of spotsOf(f)) if (isRaw(s) && 'wall' in s) s.side ??= 'L'
+    }
+    for (const t of (home.things as Raw[] | undefined) ?? []) {
+      t.loans ??= t.lentTo ? [{ id: `${t.id}-loan`, to: t.lentTo, since: t.lentSince ?? '', back: null }] : []
+      delete t.lentTo; delete t.lentSince
+    }
+  },
+}
+
+export function migrate(home: Raw, version: number): Raw {
+  if (!Number.isInteger(version) || version < 1) throw new FileError('not-planta')
+  if (version > VERSION) throw new FileError('newer')
+  const copy = JSON.parse(JSON.stringify(home)) as Raw
+  for (let v = version; v < VERSION; v++) MIGRATIONS[v](copy)
+  return copy
+}
+
+// --- Reading: every field is checked, so that a damaged file cannot enter the app. ---
+
+const LIMIT = 1e6
+const bad = (where: string): never => { throw new FileError('broken', where) }
+const num = (v: unknown, where: string, min = -LIMIT, max = LIMIT): number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : bad(where)
+const str = (v: unknown, where: string): string => (typeof v === 'string' ? v : bad(where))
+const text = (v: unknown): string => (typeof v === 'string' ? v : '')
+const id = (v: unknown, where: string): string => (typeof v === 'string' && v.length > 0 && v.length < 200 ? v : bad(where))
+const one = <T extends string>(v: unknown, list: readonly T[], where: string): T => (list.includes(v as T) ? (v as T) : bad(where))
+const list = <T>(v: unknown, where: string, read: (r: Raw, where: string) => T): T[] => {
+  if (v === undefined) return []
+  if (!Array.isArray(v)) return bad(where)
+  return v.map((x, i) => (isRaw(x) ? read(x, `${where}[${i}]`) : bad(`${where}[${i}]`)))
+}
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+const maybe = <T>(v: unknown, read: (v: unknown) => T): T | null => (v === null || v === undefined ? null : read(v))
+const vec = (v: unknown, where: string): Vec => (isRaw(v) ? { x: num(v.x, `${where}.x`), y: num(v.y, `${where}.y`) } : bad(where))
+
+const spot = (v: unknown, w: string): Spot => {
+  if (!isRaw(v)) return bad(w)
+  if ('wall' in v) return { wall: id(v.wall, w), s: num(v.s, `${w}.s`), z: num(v.z, `${w}.z`), side: one(v.side, ['L', 'R'], `${w}.side`), depth: maybe(v.depth, d => num(d, `${w}.depth`)) }
+  return { ...vec(v, w), z: num(v.z, `${w}.z`) }
+}
+const source = (v: unknown, w: string): Source =>
+  isRaw(v) ? { how: one(v.how, ['measured', 'photo', 'project', 'guess'], `${w}.how`), note: text(v.note) } : bad(w)
+const parent = (v: unknown, w: string): Parent =>
+  isRaw(v) ? { t: one(v.t, ['room', 'furniture', 'place'], w), id: id(v.id, w) } : bad(w)
+const KINDS = LAYERS.map(l => l.kind)
+const POINT_KINDS = POINTS.map(p => p.kind)
+
+const readFloor = (f: Raw, w: string): Floor => ({
+  id: id(f.id, w), name: text(f.name), level: num(f.level, `${w}.level`, -20, 200),
+  height: num(f.height, `${w}.height`, 1), slab: num(f.slab, `${w}.slab`, 0),
+  walls: list(f.walls, `${w}.walls`, (x, p) => ({
+    id: id(x.id, p), a: vec(x.a, `${p}.a`), b: vec(x.b, `${p}.b`), thickness: num(x.thickness, `${p}.thickness`, 0.1),
+    height: maybe(x.height, h => num(h, `${p}.height`, 0.1)), photos: strings(x.photos), note: text(x.note),
+  })),
+  openings: list(f.openings, `${w}.openings`, (x, p) => ({
+    id: id(x.id, p), wall: id(x.wall, p), kind: one(x.kind, ['door', 'window', 'gap'], `${p}.kind`), s: num(x.s, `${p}.s`),
+    w: num(x.w, `${p}.w`, 0.1), h: num(x.h, `${p}.h`, 0.1), sill: num(x.sill, `${p}.sill`, 0),
+    hinge: one(x.hinge, ['a', 'b'], `${p}.hinge`), swing: one(x.swing, ['L', 'R'], `${p}.swing`), sliding: x.sliding === true,
+  })),
+  rooms: list(f.rooms, `${w}.rooms`, (x, p) => ({ id: id(x.id, p), name: text(x.name), at: vec(x.at, `${p}.at`), color: num(x.color, `${p}.color`, 0, 99) })),
+  furniture: list(f.furniture, `${w}.furniture`, (x, p) => ({
+    id: id(x.id, p), kind: str(x.kind, `${p}.kind`), name: text(x.name), x: num(x.x, `${p}.x`), y: num(x.y, `${p}.y`), z: num(x.z, `${p}.z`),
+    rot: num(x.rot, `${p}.rot`), w: num(x.w, `${p}.w`, 0.1), d: num(x.d, `${p}.d`, 0.1), h: num(x.h, `${p}.h`, 0.1),
+    color: num(x.color, `${p}.color`, 0, 99), photos: strings(x.photos), note: text(x.note),
+  })),
+  routes: list(f.routes, `${w}.routes`, (x, p) => ({
+    id: id(x.id, p), kind: one(x.kind, KINDS, `${p}.kind`), name: text(x.name), diameter: num(x.diameter, `${p}.diameter`, 0.05),
+    circuit: maybe(x.circuit, c => id(c, p)), points: list(x.points, `${p}.points`, (s, q) => spot(s, q)), source: source(x.source, `${p}.source`), photos: strings(x.photos),
+  })),
+  points: list(f.points, `${w}.points`, (x, p) => ({
+    id: id(x.id, p), kind: one(x.kind, POINT_KINDS, `${p}.kind`), name: text(x.name), layer: one(x.layer, KINDS, `${p}.layer`), at: spot(x.at, `${p}.at`),
+    w: num(x.w, `${p}.w`, 0.1), h: num(x.h, `${p}.h`, 0.1), circuit: maybe(x.circuit, c => id(c, p)), source: source(x.source, `${p}.source`), photos: strings(x.photos),
+  })),
+  image: maybe(f.image, v => {
+    if (!isRaw(v)) return bad(`${w}.image`)
+    return {
+      photo: id(v.photo, `${w}.image`), ...vec(v, `${w}.image`), cmPerPx: num(v.cmPerPx, `${w}.image.cmPerPx`, 1e-6),
+      w: num(v.w, `${w}.image.w`, 1), h: num(v.h, `${w}.image.h`, 1), opacity: num(v.opacity, `${w}.image.opacity`, 0, 1), visible: v.visible !== false,
+    }
+  }),
+})
+
+/** Checks a home and returns a clean copy. It throws when a value is wrong. */
+export function readHome(raw: unknown): Home {
+  if (!isRaw(raw)) return bad('home')
+  const home: Home = {
+    id: id(raw.id, 'home.id'), name: text(raw.name),
+    floors: list(raw.floors, 'floors', readFloor),
+    circuits: list(raw.circuits, 'circuits', (x, p) => ({ id: id(x.id, p), name: text(x.name), breaker: text(x.breaker), amps: maybe(x.amps, a => num(a, `${p}.amps`, 0)) })),
+    places: list(raw.places, 'places', (x, p) => ({
+      id: id(x.id, p), kind: one(x.kind, ['shelf', 'drawer', 'door', 'box'], `${p}.kind`), name: text(x.name), parent: parent(x.parent, `${p}.parent`),
+      col: num(x.col, `${p}.col`, 0, 99), height: maybe(x.height, h => num(h, `${p}.height`, 0.1)), order: num(x.order, `${p}.order`), photos: strings(x.photos),
+    })),
+    things: list(raw.things, 'things', (x, p) => ({
+      id: id(x.id, p), name: text(x.name), qty: num(x.qty, `${p}.qty`, 0), at: maybe(x.at, a => parent(a, `${p}.at`)), tags: strings(x.tags), note: text(x.note), photos: strings(x.photos),
+      loans: list(x.loans, `${p}.loans`, (l, q) => ({ id: id(l.id, q), to: text(l.to), since: text(l.since), back: maybe(l.back, b => str(b, `${q}.back`)) })),
+    })),
+    photos: list(raw.photos, 'photos', (x, p): PhotoInfo => ({ id: id(x.id, p), name: text(x.name), mime: str(x.mime, `${p}.mime`), w: num(x.w, `${p}.w`, 0), h: num(x.h, `${p}.h`, 0), added: text(x.added) })),
+  }
+  if (!home.floors.length) bad('floors')
+  checkLinks(home)
+  return home
+}
+
+/** A link to a missing element means that the file is damaged. Say it, and do not drop data in silence. */
+function checkLinks(home: Home): void {
+  const unique = (ids: string[], where: string) => { if (new Set(ids).size !== ids.length) bad(`${where}: id`) }
+  const places = new Map(home.places.map(p => [p.id, p]))
+  const rooms = new Set(home.floors.flatMap(f => f.rooms.map(r => r.id)))
+  const furniture = new Set(home.floors.flatMap(f => f.furniture.map(x => x.id)))
+  const circuits = new Set(home.circuits.map(c => c.id))
+  unique(home.places.map(p => p.id), 'places'); unique(home.things.map(t => t.id), 'things'); unique(home.floors.map(f => f.id), 'floors')
+  for (const f of home.floors) {
+    const walls = new Set(f.walls.map(w => w.id))
+    unique(f.walls.map(w => w.id), 'walls'); unique(f.furniture.map(w => w.id), 'furniture')
+    unique([...f.routes, ...f.points].map(w => w.id), 'routes')
+    for (const o of f.openings) if (!walls.has(o.wall)) bad(`openings ${o.id}`)
+    for (const e of [...f.routes, ...f.points]) if (e.circuit && !circuits.has(e.circuit)) bad(`circuit ${e.circuit}`)
+    for (const s of [...f.points.map(p => p.at), ...f.routes.flatMap(r => r.points)]) if (inWall(s) && !walls.has(s.wall)) bad(`wall ${s.wall}`)
+  }
+  const known = (p: Parent) => (p.t === 'place' ? places.has(p.id) : p.t === 'room' ? rooms.has(p.id) : furniture.has(p.id))
+  for (const t of home.things) if (t.at && !known(t.at)) bad(`things ${t.id}`)
+  for (const p of home.places) {
+    if (!known(p.parent)) bad(`places ${p.id}`)
+    let at: Parent | undefined = p.parent
+    for (let i = 0; at?.t === 'place'; i++) {
+      if (i > home.places.length) bad(`places ${p.id}`)
+      at = places.get(at.id)?.parent
+    }
+  }
+}
+
+// --- One file, in and out ---
+
+export async function toBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let s = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(s)
+}
+export function fromBase64(data: string, mime: string): Blob {
+  const s = atob(data)
+  const bytes = new Uint8Array(s.length)
+  for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i)
+  return new Blob([bytes], { type: mime })
+}
+
+/** The ids of the photos that the model uses. */
+export function usedPhotos(home: Home): Set<string> {
+  const ids = [...home.places, ...home.things].flatMap(x => x.photos)
+  for (const f of home.floors) {
+    ids.push(...[...f.walls, ...f.furniture, ...f.routes, ...f.points].flatMap(x => x.photos))
+    if (f.image) ids.push(f.image.photo)
+  }
+  return new Set(ids)
+}
+
+export async function exportHome(home: Home, getPhoto: (id: string) => Promise<Blob | null>, now = new Date()): Promise<{ text: string; missing: string[] }> {
+  const used = usedPhotos(home)
+  const photos: PlantaFile['photos'] = {}
+  const missing: string[] = []
+  for (const p of used) {
+    const blob = await getPhoto(p)
+    if (blob) photos[p] = { mime: blob.type, data: await toBase64(blob) }
+    else missing.push(p)
+  }
+  const file: PlantaFile = { format: FORMAT, version: VERSION, exportedAt: now.toISOString(), home: { ...home, photos: home.photos.filter(p => used.has(p.id)) }, photos }
+  return { text: JSON.stringify(file), missing }
+}
+
+const IMAGE = /^image\/(jpeg|png|webp|gif|avif)$/
+
+export function importHome(content: string): { home: Home; photos: Map<string, Blob>; from: number } {
+  let raw: unknown
+  try { raw = JSON.parse(content) } catch { throw new FileError('not-json') }
+  if (!isRaw(raw) || raw.format !== FORMAT || !isRaw(raw.home)) throw new FileError('not-planta')
+  const home = readHome(migrate(raw.home, raw.version as number))
+  const photos = new Map<string, Blob>()
+  for (const [key, v] of Object.entries(isRaw(raw.photos) ? raw.photos : {})) {
+    if (!isRaw(v) || typeof v.data !== 'string' || !IMAGE.test(text(v.mime))) bad(`photos ${key}`)
+    try { photos.set(key, fromBase64((v as { data: string }).data, text((v as Raw).mime))) } catch { bad(`photos ${key}`) }
+  }
+  return { home, photos, from: raw.version as number }
+}
