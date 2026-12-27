@@ -1,6 +1,6 @@
 // Keeps Planta working without a connection. The build writes the version.
 // It holds only the files of the app. The homes are in IndexedDB, and this file never touches them.
-const VERSION = '07344b7835c0'
+const VERSION = 'bca5abf8bd44'
 const CACHE = `planta-${VERSION}`
 const FILES = ['index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable.png', 'icon-apple.png']
 const url = name => new URL(name, self.registration.scope).href

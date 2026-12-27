@@ -76,7 +76,7 @@ function dropPhoto() {
       <button class="bare sq" :disabled="!canUndo" :aria-label="tr('Desfazer', 'Undo')" :title="tr('Desfazer (Ctrl+Z)', 'Undo (Ctrl+Z)')" @click="undo"><Icon name="undo" /></button>
       <button class="bare sq" :disabled="!canRedo" :aria-label="tr('Refazer', 'Redo')" :title="tr('Refazer (Ctrl+Y)', 'Redo (Ctrl+Y)')" @click="redo"><Icon name="redo" /></button>
       <button v-if="ui.view !== 'things' && ui.view !== 'care'" class="bare sq" :class="{ on: ui.showLayers }" :aria-label="tr('Camadas', 'Layers')" :title="tr('Camadas', 'Layers')" @click="ui.showLayers = !ui.showLayers"><Icon name="eye" /></button>
-      <button v-if="isShared" class="bare small link" :class="{ off: shared.state !== 'ok' }" :title="sharedText" @click="ui.dialog = 'family'"><i /><span>{{ sharedShort }}</span></button>
+      <button v-if="isShared" class="bare small link" :class="{ off: shared.state !== 'ok' }" :title="sharedText" :aria-label="sharedShort" @click="ui.dialog = 'family'"><i /><span>{{ sharedShort }}</span></button>
       <span v-if="!ui.phone" class="small save" :class="ui.save" role="status">{{ saveText }}</span>
     </header>
     <div v-if="home.clashes.length" class="warn strip">{{ home.clashes.length === 1 ? tr('Duas pessoas mudaram a mesma coisa.', 'Two people changed the same thing.') : tr(`Duas pessoas mudaram as mesmas ${home.clashes.length} coisas.`, `Two people changed the same ${home.clashes.length} things.`) }} <button @click="ui.dialog = 'clashes'">{{ tr('Escolher', 'Choose') }}</button></div>
@@ -121,7 +121,7 @@ function dropPhoto() {
 main { grid-area: main; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .panel { grid-area: panel; width: 316px; background: var(--paper); border-left: 1px solid var(--line); padding: 14px; overflow: auto; }
 .phone.app { grid-template: "top" 50px "strip" auto "main" 1fr "rail" auto "tabs" auto / 100%; }
-.phone .link:not(.off) span { display: none; } .phone .link { padding: 6px; font-size: 13px; }
+.phone .link span { display: none; } .phone .link.off i { width: 20px; height: 20px; color: #fff; font-size: 14px; font-weight: 700; line-height: 20px; font-style: normal; text-align: center; } .phone .link.off i::after { content: "!"; } .phone .link { padding: 6px; font-size: 13px; }
 .phone .top { padding: 0 4px; gap: 2px; } .phone .homebtn { flex: 1; }
 .phone .rail { width: auto; display: grid; grid-template-columns: repeat(4, 1fr); overflow: visible; border: 0; border-top: 1px solid var(--line); padding: 3px; gap: 2px; } .phone .rail button { min-height: 46px; font-size: 11px; padding: 3px 0; justify-content: center; gap: 1px; }
 .phone .panel { grid-area: main; align-self: end; width: 100%; max-height: 62%; z-index: 7; border: 0; border-top: 2px solid var(--ink); box-shadow: 0 -4px 20px #17302a33; }
