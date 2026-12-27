@@ -106,7 +106,7 @@ export function demoHome(lang: 'pt' | 'en'): Home {
     f.routes.push({ id: uid(), kind, name, diameter: diameter ?? layerOf(kind).diameter, circuit: circ, points: points.map(p => ({ ...p })), source: { how, note: SRC[how] }, photos: [] })
   }
   const CEIL = 265
-  const panel = point(g, 'panel', on(g, 660, 310, 150, 5), 'measured', null, undefined, t('Quadro de luz', 'Electrical panel'))
+  const panel = point(g, 'panel', on(g, 730, 400, 150, 5), 'measured', null, undefined, t('Quadro de luz', 'Electrical panel'))
   // Living room and bedroom sockets, on one circuit
   const s1 = point(g, 'socket', on(g, 180, 5, 30), 'measured', living), s2 = point(g, 'socket', on(g, 280, 5, 30), 'measured', living)
   const s3 = point(g, 'socket', on(g, 300, 405, 30), 'photo', living), s4 = point(g, 'socket', on(g, 330, 730, 60), 'guess', living)
