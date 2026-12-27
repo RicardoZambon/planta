@@ -45,7 +45,6 @@ export class Scene3D {
   private camera = new THREE.PerspectiveCamera(50, 1, 5, 20000)
   private orbit: OrbitControls
   private world = new THREE.Group()
-  private marker = new THREE.Group()
   private built = new Map<string, Built>()
   private home: Home | null = null
   private opt: Options | null = null
@@ -56,6 +55,8 @@ export class Scene3D {
   /** How far each opened place is, from 0 to 1. */
   private opened = new Map<string, number>()
   private target: Parent | null = null
+  private thing: string | null = null
+  private label: THREE.Object3D | null = null
   private keys = new Set<string>()
   private yaw = 0
   private pitch = 0
@@ -72,7 +73,7 @@ export class Scene3D {
     this.scene.add(new THREE.HemisphereLight('#ffffff', '#b9c7bf', 2.1))
     const sun = new THREE.DirectionalLight('#fff3d8', 1.5)
     sun.position.set(-500, 1000, 700)
-    this.scene.add(sun, this.world, this.marker)
+    this.scene.add(sun, this.world)
     this.orbit = new OrbitControls(this.camera, canvas)
     this.orbit.enableDamping = true
     this.orbit.dampingFactor = 0.12
@@ -88,7 +89,7 @@ export class Scene3D {
   dispose() {
     cancelAnimationFrame(this.frame)
     this.orbit.dispose()
-    this.clear(this.world); this.clear(this.marker)
+    this.clear(this.world)
     this.canvas.removeEventListener('pointerdown', this.down); this.canvas.removeEventListener('pointermove', this.moved)
     this.canvas.removeEventListener('pointerup', this.up); this.canvas.removeEventListener('dblclick', this.twice)
     this.renderer.dispose()
@@ -113,6 +114,7 @@ export class Scene3D {
   update(home: Home, opt: Options) {
     this.home = home; this.opt = { ...opt, layers: { ...opt.layers } }
     this.clear(this.world)
+    this.label = null
     this.built.clear()
     for (const f of home.floors) if (f.id === opt.floorId || opt.allFloors) this.addFloor(home, f, opt)
     this.showTarget()
@@ -151,7 +153,7 @@ export class Scene3D {
         g.add(m)
         if (z1 === top) { const c = new THREE.Mesh(prism(poly, top, top + 0.6), cap); g.add(c) }
       }
-      for (const h of openingsOf(floor, w)) this.addOpening(g, floor, w, h, top)
+      for (const h of openingsOf(floor, w)) this.addOpening(g, w, h, top)
     }
     for (const face of namedFaces(floor)) {
       const shape = new THREE.Shape(face.poly.map(p => new THREE.Vector2(p.x, p.y)))
@@ -218,7 +220,7 @@ export class Scene3D {
     }
   }
 
-  private addOpening(g: THREE.Group, floor: Floor, w: Floor['walls'][number], o: Floor['openings'][number], top: number) {
+  private addOpening(g: THREE.Group, w: Floor['walls'][number], o: Floor['openings'][number], top: number) {
     const f = frameOf(w), c = fromWall(f, o.s, 0), k = o.swing === 'L' ? 1 : -1
     const b = new THREE.Group()
     b.position.set(c.x, 0, c.y)
@@ -239,7 +241,6 @@ export class Scene3D {
       b.add(glass, box(-x, x, o.sill, o.sill + 3, -3, 3, '#ffffff', false), box(-1.5, 1.5, o.sill, z1, -2, 2, '#ffffff', false), box(-x, -x + 3, o.sill, z1, -3, 3, '#ffffff', false), box(x - 3, x, o.sill, z1, -3, 3, '#ffffff', false))
       if (top >= o.sill + o.h) b.add(box(-x, x, z1 - 3, z1, -3, 3, '#ffffff', false))
     }
-    void floor; void paint
     g.add(b)
   }
 
@@ -284,10 +285,10 @@ export class Scene3D {
     this.dirty = true
   }
   /** Goes to a thing's place and opens the furniture. */
-  flyTo(target: Parent) {
+  flyTo(target: Parent, thing: string | null = null) {
     if (!this.home) return
     this.setWalk(false)
-    this.target = target
+    this.target = target; this.thing = thing
     this.opened.clear()
     this.showTarget()
     const ix = indexPlaces(this.home), steps = pathOf(ix, target)
@@ -301,8 +302,9 @@ export class Scene3D {
       const inside = steps.at(-1)!.t === 'place' ? this.built.get(f.id)?.holders.get(steps.at(-1)!.id) : null
       if (inside) new THREE.Box3().setFromObject(inside).getCenter(spot)
       else spot.set(f.x, base + f.h * 0.55, f.y)
-      const wish = Math.max(190, f.w * 1.35, f.h * 1.05) * Math.max(1, 0.8 / this.camera.aspect)
-      const p = new THREE.Vector3(f.x + front.x * (f.d / 2 + wish) + front.y * wish * 0.28, Math.max(spot.y + 75, base + f.h * 0.75 + 30), f.y + front.y * (f.d / 2 + wish) - front.x * wish * 0.28)
+      const wish = Math.max(200, f.w * 1.5, f.h * 1.35) * Math.max(1, 0.85 / this.camera.aspect)
+      spot.y = spot.y * 0.45 + (base + f.h * 0.5) * 0.55
+      const p = new THREE.Vector3(f.x + front.x * (f.d / 2 + wish) + front.y * wish * 0.28, Math.max(spot.y + 85, base + f.h * 0.8 + 40), f.y + front.y * (f.d / 2 + wish) - front.x * wish * 0.28)
       this.fly(p, spot)
     } else {
       const r = ix.rooms.get(target.id)
@@ -313,30 +315,49 @@ export class Scene3D {
   }
   /** The yellow label over the place, and the doors and drawers to open. */
   private showTarget() {
-    this.clear(this.marker)
+    this.dropLabel()
     if (!this.home || !this.target) { this.opened.clear(); return }
     const ix = indexPlaces(this.home), steps = pathOf(ix, this.target), last = steps.at(-1)
     if (!last) return
     const want = steps.filter(s => s.t === 'place' || s.t === 'furniture').map(s => s.id)
     for (const id of want) if (!this.opened.has(id)) this.opened.set(id, 0)
     this.applyOpen()
-    this.world.updateMatrixWorld(true)
-    const f = steps.find(s => s.t === 'furniture'), at = new THREE.Vector3()
-    if (f) {
-      const b = this.built.get(f.id)
-      if (!b) return
-      const item = ix.furniture.get(f.id)!
-      new THREE.Box3().setFromObject(b.group).getCenter(at)
-      at.y = elevation(this.home, item.floor) + item.item.z + item.item.h + 22
-    } else at.copy(v3({ ...ix.rooms.get(last.id)!.room.at, z: 120 }))
-    const s = this.tag(last.name, '#f6c722', 15, true)
-    s.position.copy(at)
-    this.marker.add(s)
+    const f = steps.find(s => s.t === 'furniture'), built = f ? this.built.get(f.id) : null
+    const thing = this.home.things.find(t => t.id === this.thing)
+    const s = this.tag(thing?.name ?? last.name, '#f6c722', 13, true)
+    if (f && built) {
+      // The label is inside the drawer in the scene, so it moves with it.
+      const mesh = (thing && built.holders.get(thing.id)) as THREE.Mesh | undefined
+      if (mesh) {
+        mesh.material = paint('#f6c722')
+        s.position.copy(mesh.position); s.position.y += mesh.scale.y / 2 + 14
+        mesh.parent!.add(s)
+      } else {
+        const part = last.t === 'place' ? built.holders.get(last.id) : null
+        if (part) {
+          const b = new THREE.Box3()
+          built.group.updateMatrixWorld(true)
+          b.setFromObject(part).getCenter(s.position); s.position.y = b.max.y + 9
+          part.worldToLocal(s.position)
+          part.add(s)
+        } else { s.position.set(0, ix.furniture.get(f.id)!.item.h + 16, 0); built.group.add(s) }
+      }
+    } else {
+      s.position.copy(v3({ ...ix.rooms.get(last.id)?.room.at ?? { x: 0, y: 0 }, z: 120 }))
+      const r = ix.rooms.get(last.id)
+      if (r) s.position.y += elevation(this.home, r.floor)
+      this.world.add(s)
+    }
+    this.label = s
+  }
+  private dropLabel() {
+    if (!this.label) return
+    this.label.removeFromParent(); this.clear(this.label); this.label = null
   }
   private applyOpen() {
     for (const b of this.built.values()) for (const [id, move] of b.movers) { const t = this.opened.get(id); if (t !== undefined) move(t * t * (3 - 2 * t)) }
   }
-  forget() { this.target = null; this.opened.clear(); this.clear(this.marker); this.dirty = true }
+  forget() { this.target = null; this.thing = null; this.opened.clear(); this.dropLabel(); this.dirty = true }
 
   // --- Walking ---
 

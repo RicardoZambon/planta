@@ -29,7 +29,7 @@ onMounted(() => {
     if (!first) return
     first = false
     draw()
-    if (ui.fly) s.flyTo(ui.fly.target)
+    if (ui.fly) s.flyTo(ui.fly.target, ui.fly.thing)
     else s.overview()
   })
   watcher.observe(canvas.value!.parentElement!)
@@ -41,7 +41,7 @@ onBeforeUnmount(() => {
 })
 watch([touched, () => ui.sel?.id, opt, () => ui.layers, () => ui.furniture, () => ui.circuit], drawSoon, { deep: true })
 watch(() => floor.value.id, () => { draw(); if (!ui.fly) scene.value?.overview() })
-watch(() => ui.fly, f => { if (f) { draw(); scene.value?.flyTo(f.target); opt.walk = false } else scene.value?.forget() })
+watch(() => ui.fly, f => { if (f) { draw(); scene.value?.flyTo(f.target, f.thing); opt.walk = false } else scene.value?.forget() })
 watch(() => opt.walk, w => { if (w) { opt.walls = 'solid'; opt.ceiling = true; ui.fly = null } else { opt.ceiling = false; opt.walls = 'faded' } scene.value?.setWalk(w); if (!w && !ui.fly) scene.value?.overview() })
 const still = () => { for (const k of KEYS) scene.value?.key(k, false) }
 const KEYS = ['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']

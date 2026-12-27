@@ -59,7 +59,7 @@ export const ui = reactive({
   moving: null as { type: 'thing' | 'place'; id: string } | null,
   lent: false,
   /** Asks the 3D view to go to a place. */
-  fly: null as { target: Parent; at: number } | null,
+  fly: null as { target: Parent; thing: string | null; at: number } | null,
   save: 'saved' as SaveState,
   toast: null as { text: string; undo: boolean; at: number } | null,
   photo: null as { ids: string[]; at: number } | null,
@@ -353,7 +353,7 @@ export function goWall(id: string, side: Side, drill: { s: number; z: number } |
 }
 /** Opens the wall view for an element in a wall, on the side from which it was measured. */
 export function goSpot(at: InWall) { ui.wallId = at.wall; ui.side = at.side; ui.view = 'wall'; ui.tool = 'select' }
-export function flyTo(target: Parent) {
+export function flyTo(target: Parent, thing: string | null = null) {
   const ix = places.value
   const holder = holderOf(ix, target)
   const f = holder ? ix.furniture.get(holder)?.floor : ix.rooms.get(target.id)?.floor
@@ -361,7 +361,7 @@ export function flyTo(target: Parent) {
   if (holder) ui.sel = { type: 'furniture', id: holder }
   ui.sheet = false
   ui.view = 'space'
-  ui.fly = { target, at: Date.now() }
+  ui.fly = { target, thing, at: Date.now() }
 }
 export function openParent(p: Parent | null) { ui.open = p; ui.query = ''; ui.thingId = null; ui.lent = false; ui.view = 'things' }
 
