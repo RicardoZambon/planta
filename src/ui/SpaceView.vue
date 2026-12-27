@@ -79,5 +79,5 @@ const from = (kind: 'overview' | 'above') => { opt.walk = false; ui.fly = null; 
 .pick { display: flex; gap: 6px; align-items: center; } .pick .label { margin: 0; } .pick select { width: auto; }
 .tip { position: absolute; left: 12px; bottom: 12px; background: #ffffffd9; padding: 5px 10px; border-radius: 4px; font-size: 13px; max-width: calc(100% - 24px); }
 .pad { position: absolute; right: 16px; bottom: 16px; display: grid; grid-template: ". n ." 52px "w s e" 52px / 52px 52px 52px; gap: 5px; } .pad button { display: grid; place-items: center; padding: 0; touch-action: none; user-select: none; } .n { grid-area: n; } .w { grid-area: w; } .s { grid-area: s; } .e { grid-area: e; }
-@media (max-width: 760px) { .bar { left: 8px; top: 8px; gap: 6px 10px; padding: 6px 8px; } .tip { display: none; } }
+@media (max-width: 760px) { .bar { left: 8px; top: 8px; gap: 10px; padding: 6px 8px; flex-wrap: nowrap; overflow-x: auto; max-width: calc(100% - 16px); white-space: nowrap; } .bar > * { flex: none; } .tip { display: none; } }
 </style>

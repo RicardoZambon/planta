@@ -396,12 +396,14 @@ const dims = computed(() => faces.value.flatMap((f, fi) => {
   return f.edges.flatMap((e, i) => {
     const l = dist(e.a, e.b), u = unit(sub(e.b, e.a))
     const wanted = ui.sel?.type === 'room' && ui.sel.id === f.room?.id
-    if (l * cam.k < 62 || (!wanted && seen.some(s => Math.abs(s.l - l) < 0.05 && Math.abs(Math.abs(dot(s.u, u)) - 1) < 0.001))) return []
+    if (l * cam.k < (wanted ? 62 : 110) || (!wanted && seen.some(s => Math.abs(s.l - l) < 0.05 && Math.abs(Math.abs(dot(s.u, u)) - 1) < 0.001))) return []
     seen.push({ u, l })
     const off = mul({ x: -u.y, y: u.x }, 13 / cam.k)
     return [{ key: `${fi}:${i}`, a: add(e.a, off), b: add(e.b, off), l }]
   })
 }))
+/** Moves a room name down when a lamp or drain sits in its place. */
+const nameShift = (at: Vec) => (points.value.some(x => Math.abs(x.at.x - at.x) * cam.k < 45 && Math.abs(x.at.y - at.y) * cam.k < 26) ? 32 / cam.k : 0)
 const dimEdge = computed(() => {
   const d = dim.value, f = d && faces.value[d.face], e = d && f?.edges[d.edge]
   return d && f && e ? { f, e, l: dist(e.a, e.b) } : null
@@ -493,13 +495,6 @@ const hint = computed(() => {
           <path :d="x.shape!.arc" fill="none" stroke="#5c736c" :stroke-width="u" :stroke-dasharray="`${4 * u} ${3 * u}`" />
         </g>
 
-        <g v-for="(f, i) in faces" :key="'n' + i" :transform="`translate(${f.label.x} ${f.label.y}) scale(${u})`" :data-hit="f.room ? `room:${f.room.id}` : `name:${i}`" class="name">
-          <template v-if="Math.sqrt(f.area) * cam.k > 60">
-            <text text-anchor="middle" y="-3" class="halo" font-size="16" font-weight="600">{{ roomName(i) || tr('+ dar nome', '+ add name') }}</text>
-            <text text-anchor="middle" y="15" class="halo" font-size="14">{{ areaText(f.area) }}</text>
-          </template>
-        </g>
-
         <g v-for="x in routes" :key="x.r.id" :opacity="faint(x.r.circuit) ? 0.18 : 1">
           <path :d="x.d" fill="none" stroke="#fff" stroke-opacity=".75" :stroke-width="Math.max(x.r.diameter * 0.7, 3 * u) + 3 * u" stroke-linejoin="round" pointer-events="none" />
           <path v-if="ui.sel?.id === x.r.id || ui.routeId === x.r.id" :d="x.d" fill="none" stroke="var(--tape)" :stroke-width="Math.max(x.r.diameter * 0.7, 3 * u) + 7 * u" stroke-linejoin="round" />
@@ -513,6 +508,13 @@ const hint = computed(() => {
         </g>
 
         <Tape v-for="d in dims" :key="d.key" :a="d.a" :b="d.b" :k="cam.k" :text="cm(d.l)" thin :data-hit="ui.tool === 'select' ? `dim:${d.key}` : undefined" class="dim" />
+
+        <g v-for="(f, i) in faces" :key="'n' + i" :transform="`translate(${f.label.x} ${f.label.y + nameShift(f.label)}) scale(${u})`" :data-hit="f.room ? `room:${f.room.id}` : `name:${i}`" class="name">
+          <template v-if="Math.sqrt(f.area) * cam.k > 60">
+            <text text-anchor="middle" y="-3" class="halo" font-size="16" font-weight="600">{{ roomName(i) || tr('+ dar nome', '+ add name') }}</text>
+            <text text-anchor="middle" y="15" class="halo" font-size="14">{{ areaText(f.area) }}</text>
+          </template>
+        </g>
 
         <template v-for="w in floor.walls" :key="'h' + w.id">
           <g v-if="ui.sel?.id === w.id">

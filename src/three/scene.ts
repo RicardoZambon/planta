@@ -6,7 +6,7 @@ import { layerOf } from '../core/catalog'
 import { elevation } from '../core/drill'
 import { nearestOnSegment } from '../core/geometry'
 import { indexPlaces, pathOf } from '../core/places'
-import { namedFaces } from '../core/rooms'
+import { faceContains, namedFaces } from '../core/rooms'
 import { frameOf, fromWall, openingsOf, resolveSpot, solidParts, toWall, wallHeight, wallOutline } from '../core/walls'
 import { box, buildFurniture, paint, shared, type Built } from './furniture'
 
@@ -373,7 +373,15 @@ export class Scene3D {
       this.flight = null
       this.camera.position.set(at.x, elevation(this.home, f) + Math.min(160, f.height - 20), at.y)
       this.yaw = 0; this.pitch = -0.08
-      this.camera.fov = 68; this.camera.near = 3
+      if (big) {
+        // Starts near one end of the longest view through the room.
+        const free = (k: number) => { const d = { x: -Math.sin((k * Math.PI) / 2), y: -Math.cos((k * Math.PI) / 2) }; let r = 0; while (r < 3000 && faceContains(big, { x: at.x + d.x * r, y: at.y + d.y * r })) r += 10; return { d, r } }
+        const best = [0, 1, 2, 3].map(k => ({ k, front: free(k), back: free(k + 2) })).sort((a, b) => b.front.r + b.back.r - a.front.r - a.back.r)[0]
+        const step = Math.max(0, best.back.r - 70)
+        this.yaw = (best.k * Math.PI) / 2
+        this.camera.position.x += best.back.d.x * step; this.camera.position.z += best.back.d.y * step
+      }
+      this.camera.fov = this.camera.aspect < 1 ? 84 : 68; this.camera.near = 3
     } else {
       this.camera.fov = 50; this.camera.near = 5
       const d = new THREE.Vector3(); this.camera.getWorldDirection(d)

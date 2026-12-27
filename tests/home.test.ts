@@ -183,3 +183,16 @@ describe('demo home', () => {
     const ix = indexPlaces(h); for (const f of ix.furniture.values()) expect(f.room, f.item.name).not.toBeNull()
   })
 })
+
+describe('example home', () => {
+  it('has no pipe that crosses a door or a window', () => {
+    for (const f of demoHome('pt').floors) for (const r of f.routes) r.points.forEach((p, i) => {
+      const q = r.points[i + 1]
+      if (!q || !('wall' in p) || !('wall' in q) || p.wall !== q.wall) return
+      for (const o of f.openings.filter(o => o.wall === p.wall)) for (let t = 0; t <= 1; t += 0.01) {
+        const s = p.s + (q.s - p.s) * t, z = p.z + (q.z - p.z) * t
+        expect(Math.abs(s - o.s) < o.w / 2 && z > o.sill && z < o.sill + o.h, `${r.name} / ${o.kind}`).toBe(false)
+      }
+    })
+  })
+})

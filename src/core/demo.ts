@@ -134,9 +134,9 @@ export function demoHome(lang: 'pt' | 'en'): Home {
   route(g, 'hot', t('Água quente do chuveiro', 'Shower hot water'), [heater, on(g, 1075, 470, CEIL), { x: 560, y: 500, z: CEIL }, on(g, 520, 540, CEIL), on(g, 520, 540, 110)], 'photo')
   // Kitchen water, gas and waste
   const tap = point(g, 'tap', on(g, 560, 5, 60), 'photo', null, 'cold')
-  route(g, 'cold', t('Água da pia', 'Sink water'), [{ x: 610, y: 150, z: CEIL }, on(g, 610, 5, CEIL), on(g, 610, 5, 60), tap], 'photo')
+  route(g, 'cold', t('Água da pia', 'Sink water'), [{ x: 632, y: 150, z: CEIL }, on(g, 632, 5, CEIL), on(g, 632, 5, 60), tap], 'photo')
   const gas = point(g, 'gasPoint', on(g, 700, 5, 70), 'project')
-  route(g, 'gas', t('Gás do fogão', 'Stove gas'), [on(g, 1060, 5, 70), gas], 'project')
+  route(g, 'gas', t('Gás do fogão', 'Stove gas'), [on(g, 1060, 5, 70), on(g, 1060, 5, 240), { ...(gas as InWall), z: 240 }, gas], 'project')
   const out = point(g, 'sewagePoint', on(g, 545, 5, 50), 'photo')
   route(g, 'sewage', t('Esgoto da pia', 'Sink waste'), [out, on(g, 545, 5, -10), { x: 545, y: -60, z: -12 }], 'photo')
   const drain = point(g, 'drain', { x: 525, y: 500, z: 0 }, 'measured')
